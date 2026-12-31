@@ -2,6 +2,7 @@ package com.venomcoeg.dsignal.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +37,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,6 +66,7 @@ import com.venomcoeg.dsignal.ui.components.qualityColor
 import com.venomcoeg.dsignal.ui.theme.AccentCardDark
 import com.venomcoeg.dsignal.ui.theme.AccentCyan
 import com.venomcoeg.dsignal.ui.theme.BorderDark
+import com.venomcoeg.dsignal.ui.theme.CardDark
 import com.venomcoeg.dsignal.ui.theme.OnAccentDark
 import com.venomcoeg.dsignal.ui.theme.SignalGreen
 import com.venomcoeg.dsignal.ui.theme.TextPrimary
@@ -80,14 +86,22 @@ fun DashboardScreen(
     traffic: TrafficState,
     speedTest: SpeedTestState,
     meterRunning: Boolean,
+    modem: com.venomcoeg.dsignal.model.ModemState,
     onToggleMeter: (Boolean) -> Unit,
     onSelectSim: (Int) -> Unit,
     onRefresh: () -> Unit,
     onSpeedTest: () -> Unit,
+    onDetectModem: (String) -> Unit,
+    onLoginModem: (String, String) -> Unit,
+    onClearModemPassword: () -> Unit,
+    onConsumeModemLoginEvent: () -> Unit,
     onOpenPhoneInfo: () -> Unit,
     onOpenLocationSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // 0 = Modem (modem -> BTS pointing), 1 = Seluler (SIM cellular radio).
+    var selectedTab by remember { mutableIntStateOf(0) }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -99,8 +113,140 @@ fun DashboardScreen(
             snapshot = snapshot,
             meterRunning = meterRunning,
             onToggleMeter = onToggleMeter,
-            onSelectSim = onSelectSim,
         )
+
+        DashboardTabBar(selected = selectedTab, onSelect = { selectedTab = it })
+
+        when (selectedTab) {
+            0 -> ModemTab(
+                modem = modem,
+                wifi = snapshot.wifi,
+                traffic = traffic,
+                speedTest = speedTest,
+                onSpeedTest = onSpeedTest,
+                onDetect = onDetectModem,
+                onLogin = onLoginModem,
+                onClearPassword = onClearModemPassword,
+                onConsumeLoginEvent = onConsumeModemLoginEvent,
+            )
+
+            else -> CellularTab(
+                snapshot = snapshot,
+                traffic = traffic,
+                speedTest = speedTest,
+                onSpeedTest = onSpeedTest,
+                onSelectSim = onSelectSim,
+                onRefresh = onRefresh,
+                onOpenPhoneInfo = onOpenPhoneInfo,
+                onOpenLocationSettings = onOpenLocationSettings,
+            )
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+    }
+}
+
+// ---------------------------------------------------------------- tab bar
+
+@Composable
+private fun DashboardTabBar(selected: Int, onSelect: (Int) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(999.dp))
+            .background(CardDark)
+            .border(1.dp, BorderDark, RoundedCornerShape(999.dp))
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        DashboardTabChip(
+            text = "Modem",
+            icon = Icons.Rounded.Wifi,
+            selected = selected == 0,
+            modifier = Modifier.weight(1f),
+            onClick = { onSelect(0) },
+        )
+        DashboardTabChip(
+            text = "Seluler",
+            icon = Icons.Rounded.CellTower,
+            selected = selected == 1,
+            modifier = Modifier.weight(1f),
+            onClick = { onSelect(1) },
+        )
+    }
+}
+
+@Composable
+private fun DashboardTabChip(
+    text: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(999.dp))
+            .then(
+                if (selected) {
+                    Modifier
+                        .background(AccentCyan.copy(alpha = 0.18f))
+                        .border(1.dp, AccentCyan, RoundedCornerShape(999.dp))
+                } else {
+                    Modifier
+                },
+            )
+            .clickable(onClick = onClick)
+            .padding(vertical = 9.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (selected) AccentCyan else TextSecondary,
+            modifier = Modifier.size(17.dp),
+        )
+        Spacer(modifier = Modifier.width(7.dp))
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (selected) AccentCyan else TextSecondary,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+// ---------------------------------------------------------------- cellular tab
+
+@Composable
+private fun CellularTab(
+    snapshot: SignalSnapshot,
+    traffic: TrafficState,
+    speedTest: SpeedTestState,
+    onSpeedTest: () -> Unit,
+    onSelectSim: (Int) -> Unit,
+    onRefresh: () -> Unit,
+    onOpenPhoneInfo: () -> Unit,
+    onOpenLocationSettings: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        CellularSimSelector(snapshot = snapshot, onSelectSim = onSelectSim)
+
+        if (snapshot.wifi != null && snapshot.sims.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                Pill(
+                    text = "Seluler Standby (data lewat WiFi)",
+                    foreground = WifiBlue,
+                    background = WifiBlue.copy(alpha = 0.14f),
+                )
+            }
+        }
 
         if (!snapshot.locationEnabled) {
             NoticeBanner(
@@ -118,16 +264,80 @@ fun DashboardScreen(
             )
         }
 
-        snapshot.wifi?.let { wifi ->
-            WifiInfoCard(wifi = wifi)
-        }
-
         HeroCard(snapshot = snapshot)
         MetricGrid(snapshot = snapshot)
-        TrafficSection(traffic = traffic, speedTest = speedTest, onSpeedTest = onSpeedTest)
+        SpeedMonitorSection(
+            traffic = traffic,
+            speedTest = speedTest,
+            onSpeedTest = onSpeedTest,
+        )
         QuickActions(onRefresh = onRefresh, onOpenPhoneInfo = onOpenPhoneInfo)
+    }
+}
 
-        Spacer(modifier = Modifier.height(6.dp))
+@Composable
+private fun CellularSimSelector(
+    snapshot: SignalSnapshot,
+    onSelectSim: (Int) -> Unit,
+) {
+    val sims = snapshot.sims
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (sims.isEmpty()) {
+            CellularSimChip(
+                text = "SIM tidak tersedia",
+                selected = false,
+                onClick = null,
+                modifier = Modifier.weight(1f),
+            )
+        } else {
+            val effectiveSelected = snapshot.selectedSubId
+                .takeIf { id -> sims.any { it.subId == id } }
+                ?: sims.firstOrNull()?.subId
+            sims.forEach { sim ->
+                CellularSimChip(
+                    text = "SIM ${sim.slotIndex + 1}",
+                    selected = sim.subId == effectiveSelected,
+                    onClick = { onSelectSim(sim.subId) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CellularSimChip(
+    text: String,
+    selected: Boolean,
+    onClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    var chipModifier: Modifier = modifier
+        .clip(RoundedCornerShape(999.dp))
+        .background(if (selected) AccentCyan.copy(alpha = 0.16f) else TrackDark)
+        .then(
+            if (selected) {
+                Modifier.border(1.dp, AccentCyan, RoundedCornerShape(999.dp))
+            } else {
+                Modifier
+            },
+        )
+    if (onClick != null) chipModifier = chipModifier.clickable(onClick = onClick)
+    Box(
+        modifier = chipModifier.padding(horizontal = 12.dp, vertical = 9.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (selected) AccentCyan else TextSecondary,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 
@@ -138,7 +348,6 @@ private fun HeaderSection(
     snapshot: SignalSnapshot,
     meterRunning: Boolean,
     onToggleMeter: (Boolean) -> Unit,
-    onSelectSim: (Int) -> Unit,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(
@@ -194,48 +403,6 @@ private fun HeaderSection(
         }
     }
 
-    if (snapshot.sims.size > 1) {
-        Spacer(modifier = Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            snapshot.sims.forEach { sim ->
-                val selected = sim.subId == snapshot.selectedSubId
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(if (selected) AccentCyan.copy(alpha = 0.16f) else TrackDark)
-                        .then(
-                            if (selected) {
-                                Modifier.border(1.dp, AccentCyan, RoundedCornerShape(999.dp))
-                            } else {
-                                Modifier
-                            }
-                        )
-                        .padding(horizontal = 12.dp, vertical = 7.dp)
-                        .weight(1f),
-                ) {
-                    Text(
-                        text = "SIM ${sim.slotIndex + 1} · ${sim.name}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (selected) AccentCyan else TextSecondary,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1,
-                    )
-                }
-            }
-        }
-    }
-
-    // Keterangan "Seluler Standby" hanya ditampilkan saat WiFi aktif, di samping chip SIM.
-    if (snapshot.wifi != null && snapshot.sims.isNotEmpty()) {
-        Spacer(modifier = Modifier.height(6.dp))
-        Row(horizontalArrangement = Arrangement.End) {
-            Pill(
-                text = "Seluler Standby (data lewat WiFi)",
-                foreground = WifiBlue,
-                background = WifiBlue.copy(alpha = 0.14f),
-            )
-        }
-    }
 }
 
 @Composable
@@ -370,7 +537,7 @@ private fun HeroCard(snapshot: SignalSnapshot) {
 // ---------------------------------------------------------------- wifi info card
 
 @Composable
-private fun WifiInfoCard(wifi: com.venomcoeg.dsignal.model.WifiInfo) {
+internal fun WifiInfoCard(wifi: com.venomcoeg.dsignal.model.WifiInfo) {
     val rssiQuality = when {
         wifi.rssi == null -> Quality.NA
         wifi.rssi >= -50 -> Quality.EXCELLENT
@@ -510,255 +677,6 @@ private fun MetricGrid(snapshot: SignalSnapshot) {
                 modifier = Modifier.weight(1f),
             )
         }
-    }
-}
-
-// ---------------------------------------------------------------- traffic
-
-@Composable
-private fun TrafficSection(
-    traffic: TrafficState,
-    speedTest: SpeedTestState,
-    onSpeedTest: () -> Unit,
-) {
-    GlassCard {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                SpeedColumn(
-                    title = "Download",
-                    bytesPerSecond = traffic.downloadBps,
-                    color = SignalGreen,
-                    icon = Icons.Rounded.ArrowDownward,
-                    modifier = Modifier.weight(1f),
-                )
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .height(56.dp)
-                        .background(BorderDark),
-                )
-                SpeedColumn(
-                    title = "Upload",
-                    bytesPerSecond = traffic.uploadBps,
-                    color = AccentCyan,
-                    icon = Icons.Rounded.ArrowUpward,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TotalChip(label = "D", value = formatBytes(traffic.totalDownload), modifier = Modifier.weight(1f))
-                TotalChip(label = "U", value = formatBytes(traffic.totalUpload), modifier = Modifier.weight(1f))
-                TotalChip(label = "T", value = formatBytes(traffic.totalBytes), modifier = Modifier.weight(1f))
-                TotalChip(
-                    label = "Waktu",
-                    value = formatDuration(traffic.sessionElapsed),
-                    modifier = Modifier.weight(1.2f),
-                )
-            }
-
-            HorizontalDivider(color = BorderDark)
-
-            Button(
-                onClick = onSpeedTest,
-                enabled = !speedTest.running && traffic.supported,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = AccentCyan,
-                    contentColor = OnAccentDark,
-                    disabledContainerColor = TrackDark,
-                    disabledContentColor = TextSecondary,
-                ),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Speed,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = if (speedTest.running) "Menguji koneksi..." else "Quick Speed Test",
-                    style = MaterialTheme.typography.labelLarge,
-                )
-            }
-
-            if (speedTest.running) {
-                LinearProgressIndicator(
-                    progress = { speedTest.progress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(7.dp)
-                        .clip(RoundedCornerShape(4.dp)),
-                    color = AccentCyan,
-                    trackColor = TrackDark,
-                )
-            }
-
-            val downloadMbps = speedTest.downloadMbps
-            val uploadMbps = speedTest.uploadMbps
-            if (downloadMbps != null || uploadMbps != null) {
-                SpeedTestResultCard(
-                    downloadMbps = downloadMbps,
-                    uploadMbps = uploadMbps,
-                )
-            }
-
-            speedTest.error?.let { error ->
-                Text(
-                    text = error,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = com.venomcoeg.dsignal.ui.theme.BadRed,
-                )
-            }
-
-            if (!traffic.supported) {
-                Text(
-                    text = "TrafficStats tidak tersedia pada perangkat ini.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
-                )
-            }
-        }
-    }
-}
-
-/**
- * Compact accent card for the Quick Speed Test result. The title sits on its own
- * centered line and the DL / UL values share a second line with a thin divider,
- * every text forced to a single non-wrapping line (fixes "Hasil" being split).
- */
-@Composable
-private fun SpeedTestResultCard(
-    downloadMbps: Double?,
-    uploadMbps: Double?,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(AccentCardDark)
-            .border(1.dp, AccentCyan.copy(alpha = 0.3f), RoundedCornerShape(12.dp))
-            .padding(12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(
-            text = "Hasil Speed Test",
-            color = AccentCyan,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.8.sp,
-            maxLines = 1,
-            softWrap = false,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            SpeedResultValue(
-                text = String.format(Locale.US, "↓ DL %.2f Mbps", downloadMbps ?: 0.0),
-                color = SignalGreen,
-                modifier = Modifier.weight(1f),
-            )
-            Box(
-                modifier = Modifier
-                    .width(1.dp)
-                    .height(16.dp)
-                    .background(AccentCyan.copy(alpha = 0.35f)),
-            )
-            SpeedResultValue(
-                text = String.format(Locale.US, "↑ UL %.2f Mbps", uploadMbps ?: 0.0),
-                color = AccentCyan,
-                modifier = Modifier.weight(1f),
-            )
-        }
-    }
-}
-
-@Composable
-private fun SpeedResultValue(
-    text: String,
-    color: Color,
-    modifier: Modifier = Modifier,
-) {
-    Text(
-        text = text,
-        color = color,
-        fontSize = 13.sp,
-        fontWeight = FontWeight.Bold,
-        maxLines = 1,
-        softWrap = false,
-        textAlign = TextAlign.Center,
-        modifier = modifier,
-    )
-}
-
-@Composable
-private fun SpeedColumn(
-    title: String,
-    bytesPerSecond: Long,
-    color: Color,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = title,
-            tint = color,
-            modifier = Modifier.size(20.dp),
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Column {
-            Text(
-                text = title.uppercase(Locale.US),
-                style = MaterialTheme.typography.labelSmall,
-                color = TextSecondary,
-            )
-            Spacer(modifier = Modifier.height(3.dp))
-            Text(
-                text = String.format(Locale.US, "%.2f Mbps", bytesPerSecond * 8.0 / 1_000_000.0),
-                style = MaterialTheme.typography.titleMedium,
-                color = color,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-            )
-            Text(
-                text = formatKbps(bytesPerSecond),
-                style = MaterialTheme.typography.labelSmall,
-                color = TextSecondary,
-            )
-        }
-    }
-}
-
-@Composable
-private fun TotalChip(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(TrackDark.copy(alpha = 0.6f))
-            .padding(horizontal = 8.dp, vertical = 7.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(text = label, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = value,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = TextPrimary,
-            maxLines = 1,
-            softWrap = false,
-        )
     }
 }
 

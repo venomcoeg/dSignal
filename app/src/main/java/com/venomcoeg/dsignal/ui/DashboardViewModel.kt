@@ -7,7 +7,9 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.venomcoeg.dsignal.data.ModemSignalFetcher
 import com.venomcoeg.dsignal.data.SpeedTestRunner
+import com.venomcoeg.dsignal.model.ModemState
 import com.venomcoeg.dsignal.model.PhoneInfoData
 import com.venomcoeg.dsignal.model.SignalSnapshot
 import com.venomcoeg.dsignal.model.SpeedTestState
@@ -37,6 +39,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val repository = SignalRepository(application)
     private val phoneInfoRepository = PhoneInfoRepository(application)
+    private val modemFetcher = ModemSignalFetcher(application)
     private val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     private val _snapshot = MutableStateFlow(SignalSnapshot())
@@ -44,6 +47,9 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _phoneInfo = MutableStateFlow(PhoneInfoData())
     val phoneInfo: StateFlow<PhoneInfoData> = _phoneInfo.asStateFlow()
+
+    /** Modem -> BTS state for the Modem tab (owned by [modemFetcher]). */
+    val modem: StateFlow<ModemState> = modemFetcher.state
 
     val traffic: StateFlow<TrafficState> = TrafficMonitor.state
     val speedMeterRunning: StateFlow<Boolean> = SpeedMeterState.running
@@ -116,6 +122,25 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         _selectedSubId.value = subId
         prefs.edit().putInt(KEY_SELECTED_SUB, subId).apply()
         refresh()
+    }
+
+    // ---------------------------------------------------------------- modem tab
+
+    /** Manual gateway IP detection (Deteksi button). */
+    fun detectModem(ip: String) = modemFetcher.detectAndFetch(ip)
+
+    /** Persist + perform the local ZTE admin login. */
+    fun loginModem(ip: String, password: String) = modemFetcher.saveAndLogin(ip, password)
+
+    /** Forget the stored modem admin password. */
+    fun clearModemPassword() = modemFetcher.clearPassword()
+
+    /** Consume the one-shot login result event after the dialog handles it. */
+    fun consumeModemLoginEvent() = modemFetcher.consumeLoginEvent()
+
+    override fun onCleared() {
+        super.onCleared()
+        modemFetcher.shutdown()
     }
 
     fun setSpeedMeterEnabled(enabled: Boolean) {

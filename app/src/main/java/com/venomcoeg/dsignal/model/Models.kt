@@ -170,3 +170,78 @@ data class PhoneInfoData(
     val defaultDataSubId: Int? = null,
     val hasPhonePermission: Boolean = false,
 )
+
+/** Detected local modem / gateway brand. */
+enum class ModemBrand { UNKNOWN, ZTE, HUAWEI, WIFI_ONLY }
+
+/** Local modem connection / login state. */
+enum class ModemConnStatus { IDLE, DETECTING, GUEST, LOGGED_IN, WIFI_ONLY, ERROR }
+
+/** One-shot result of a modem login attempt, observed by the login dialog. */
+data class ModemLoginEvent(
+    val id: Long,
+    val success: Boolean,
+    val message: String?,
+)
+
+/**
+ * State for the "Modem" tab: the modem -> BTS radio facts fetched over the local
+ * Wi-Fi LAN from a ZTE / Huawei CPE, plus gateway / login bookkeeping.
+ *
+ * All radio fields are kept as raw strings/floats so negative values and precision
+ * are preserved exactly as reported by the modem (no rounding of the source values).
+ */
+data class ModemState(
+    /** Gateway discovered from the active Wi-Fi (e.g. 192.168.0.1). */
+    val gatewayIp: String? = null,
+    /** Last manually entered / successfully used IP, persisted in prefs. */
+    val savedIp: String? = null,
+    /** IP currently being queried. */
+    val activeIp: String? = null,
+    val brand: ModemBrand = ModemBrand.UNKNOWN,
+    val status: ModemConnStatus = ModemConnStatus.IDLE,
+    /** True only for a user-initiated detection (drives the Deteksi spinner). */
+    val isDetecting: Boolean = false,
+    val isLoggingIn: Boolean = false,
+    val loginEvent: ModemLoginEvent? = null,
+    val hasSavedPassword: Boolean = false,
+    val message: String? = null,
+    val updatedAt: Long = 0L,
+
+    // ---- Radio / BTS facts (modem -> tower) ----
+    val signalBar: Int? = null,
+    val networkType: String? = null,
+    val operator: String? = null,
+    /** Primary reference power used by the hero number (RSRP/NR-RSRP/RSSI). */
+    val signalDbm: Int? = null,
+    val rssi: Float? = null,
+    val rsrp: Float? = null,
+    val rsrq: Float? = null,
+    val sinr: Float? = null,
+    val lteRsrp: Float? = null,
+    val nrRsrp: Float? = null,
+    val cellId: String? = null,
+    val lteCellId: String? = null,
+    val nrCellId: String? = null,
+    val pci: String? = null,
+    val ltePci: String? = null,
+    val nrPci: String? = null,
+    val enodebId: String? = null,
+    val lteBand: String? = null,
+    val nrBand: String? = null,
+    val earfcn: String? = null,
+    val arfcn: String? = null,
+    val tac: String? = null,
+) {
+    /** Best Cell ID across LTE / NR / generic. */
+    val displayCellId: String? get() = cellId ?: lteCellId ?: nrCellId
+
+    /** Best PCI across LTE / NR / generic. */
+    val displayPci: String? get() = pci ?: ltePci ?: nrPci
+
+    /** Best band label across NR / LTE. */
+    val displayBand: String? get() = nrBand ?: lteBand
+
+    /** EARFCN / NR-ARFCN for the chip. */
+    val displayEarfcn: String? get() = earfcn ?: arfcn
+}

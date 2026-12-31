@@ -1,0 +1,737 @@
+package com.venomcoeg.dsignal.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.VpnKey
+import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import com.venomcoeg.dsignal.model.MetricKind
+import com.venomcoeg.dsignal.model.ModemBrand
+import com.venomcoeg.dsignal.model.ModemConnStatus
+import com.venomcoeg.dsignal.model.ModemState
+import com.venomcoeg.dsignal.model.SpeedTestState
+import com.venomcoeg.dsignal.model.TrafficState
+import com.venomcoeg.dsignal.model.WifiInfo
+import com.venomcoeg.dsignal.ui.components.GlassCard
+import com.venomcoeg.dsignal.ui.components.InfoTile
+import com.venomcoeg.dsignal.ui.components.Pill
+import com.venomcoeg.dsignal.ui.components.SignalBars
+import com.venomcoeg.dsignal.ui.components.formatMetricValue
+import com.venomcoeg.dsignal.ui.components.qualityColor
+import com.venomcoeg.dsignal.ui.theme.AccentCyan
+import com.venomcoeg.dsignal.ui.theme.BadRed
+import com.venomcoeg.dsignal.ui.theme.BorderDark
+import com.venomcoeg.dsignal.ui.theme.CardDark
+import com.venomcoeg.dsignal.ui.theme.OnAccentDark
+import com.venomcoeg.dsignal.ui.theme.SignalGreen
+import com.venomcoeg.dsignal.ui.theme.TextPrimary
+import com.venomcoeg.dsignal.ui.theme.TextSecondary
+import com.venomcoeg.dsignal.ui.theme.TrackDark
+import com.venomcoeg.dsignal.ui.theme.WarnAmber
+import com.venomcoeg.dsignal.ui.theme.WifiBlue
+
+/**
+ * Tab 1 — "Modem": modem -> BTS pointing view. Handles gateway IP entry + brand
+ * detection, the optional local ZTE admin login, the modem's own radio metrics and
+ * the secondary HP -> modem Wi-Fi link, followed by the shared speed section.
+ */
+@Composable
+fun ModemTab(
+    modem: ModemState,
+    wifi: WifiInfo?,
+    traffic: TrafficState,
+    speedTest: SpeedTestState,
+    onSpeedTest: () -> Unit,
+    onDetect: (String) -> Unit,
+    onLogin: (String, String) -> Unit,
+    onClearPassword: () -> Unit,
+    onConsumeLoginEvent: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var ipDraft by remember {
+        mutableStateOf(modem.savedIp ?: modem.gatewayIp ?: "")
+    }
+    LaunchedEffect(modem.gatewayIp) {
+        if (ipDraft.isBlank() && !modem.gatewayIp.isNullOrBlank()) {
+            ipDraft = modem.gatewayIp
+        }
+    }
+
+    var showLogin by remember { mutableStateOf(false) }
+    var loginError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(modem.loginEvent?.id) {
+        val event = modem.loginEvent
+        if (event != null) {
+            if (event.success) {
+                showLogin = false
+                loginError = null
+            } else {
+                loginError = event.message ?: "Login modem gagal."
+            }
+            onConsumeLoginEvent()
+        }
+    }
+
+    Box(modifier = modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            ModemIpCard(
+                ip = ipDraft,
+                onIpChange = { ipDraft = it },
+                modem = modem,
+                onDetect = { onDetect(ipDraft) },
+            )
+
+            ModemStatusLoginRow(
+                modem = modem,
+                onLoginClick = { showLogin = true },
+            )
+
+            ModemHeroCard(modem = modem)
+            ModemMetricGrid(modem = modem)
+            ModemLocalWifi(wifi = wifi, modem = modem)
+
+            SpeedMonitorSection(
+                traffic = traffic,
+                speedTest = speedTest,
+                onSpeedTest = onSpeedTest,
+            )
+        }
+
+        if (showLogin) {
+            ModemLoginDialog(
+                gatewayIp = ipDraft.ifBlank { modem.activeIp ?: modem.gatewayIp ?: "192.168.0.1" },
+                isLoading = modem.isLoggingIn,
+                error = loginError,
+                onDismiss = {
+                    showLogin = false
+                    loginError = null
+                },
+                onSubmit = { password -> onLogin(ipDraft, password) },
+                onClear = {
+                    onClearPassword()
+                    loginError = null
+                },
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------- IP + detect
+
+@Composable
+private fun ModemIpCard(
+    ip: String,
+    onIpChange: (String) -> Unit,
+    modem: ModemState,
+    onDetect: () -> Unit,
+) {
+    GlassCard {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = ip,
+                    onValueChange = onIpChange,
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    placeholder = {
+                        Text(
+                            text = "192.168.0.1",
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Wifi,
+                            contentDescription = null,
+                            tint = AccentCyan,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    shape = RoundedCornerShape(12.dp),
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Button(
+                    onClick = onDetect,
+                    enabled = !modem.isDetecting,
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AccentCyan,
+                        contentColor = OnAccentDark,
+                        disabledContainerColor = TrackDark,
+                        disabledContentColor = TextSecondary,
+                    ),
+                ) {
+                    if (modem.isDetecting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            color = OnAccentDark,
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (modem.isDetecting) "..." else "Deteksi",
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ModemBrandBadge(brand = modem.brand)
+                val active = modem.activeIp ?: modem.gatewayIp
+                if (!active.isNullOrBlank()) {
+                    Text(
+                        text = active,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModemBrandBadge(brand: ModemBrand) {
+    when (brand) {
+        ModemBrand.ZTE -> Pill(
+            text = "ZTE",
+            foreground = AccentCyan,
+            background = AccentCyan.copy(alpha = 0.14f),
+        )
+        ModemBrand.HUAWEI -> Pill(
+            text = "Huawei",
+            foreground = WarnAmber,
+            background = WarnAmber.copy(alpha = 0.14f),
+        )
+        ModemBrand.WIFI_ONLY -> Pill(
+            text = "Wi-Fi Standar",
+            foreground = WifiBlue,
+            background = WifiBlue.copy(alpha = 0.14f),
+        )
+        ModemBrand.UNKNOWN -> Pill(
+            text = "Belum terdeteksi",
+            foreground = TextSecondary,
+            background = TrackDark,
+        )
+    }
+}
+
+// ---------------------------------------------------------------- status/login
+
+@Composable
+private fun ModemStatusLoginRow(modem: ModemState, onLoginClick: () -> Unit) {
+    val (statusText, statusColor) = when (modem.status) {
+        ModemConnStatus.LOGGED_IN -> "Terhubung (Login)" to SignalGreen
+        ModemConnStatus.GUEST -> "Mode Tamu" to WarnAmber
+        ModemConnStatus.WIFI_ONLY -> "Wi-Fi Standar" to WifiBlue
+        ModemConnStatus.DETECTING -> "Mendeteksi…" to AccentCyan
+        ModemConnStatus.ERROR -> "Error" to BadRed
+        ModemConnStatus.IDLE -> "Belum terhubung" to TextSecondary
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(999.dp))
+                .background(statusColor.copy(alpha = 0.14f))
+                .border(1.dp, statusColor.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+        ) {
+            Text(
+                text = statusText,
+                color = statusColor,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+
+        OutlinedButton(
+            onClick = onLoginClick,
+            shape = RoundedCornerShape(14.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, BorderDark),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.VpnKey,
+                contentDescription = null,
+                tint = AccentCyan,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "Login Modem",
+                color = TextPrimary,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------- hero BTS
+
+private data class ModemQuality(val label: String, val color: Color, val level: Int)
+
+/** Pointing-oriented modem signal scale requested for the modem -> BTS number. */
+private fun modemQuality(dbm: Int?): ModemQuality = when {
+    dbm == null -> ModemQuality("N/A", TextSecondary, 0)
+    dbm >= -85 -> ModemQuality("Excellent", SignalGreen, 5)
+    dbm >= -95 -> ModemQuality("Good", AccentCyan, 4)
+    dbm >= -105 -> ModemQuality("Fair", WarnAmber, 3)
+    else -> ModemQuality("Weak", BadRed, 1)
+}
+
+@Composable
+private fun ModemHeroCard(modem: ModemState) {
+    val quality = modemQuality(modem.signalDbm)
+    val barLevel = (modem.signalBar ?: quality.level).coerceIn(0, 5)
+
+    GlassCard {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SignalBars(level = barLevel, barColor = quality.color)
+                Spacer(modifier = Modifier.width(16.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text(
+                            text = modem.signalDbm?.toString() ?: "--",
+                            style = MaterialTheme.typography.headlineLarge,
+                            color = modem.signalDbm?.let { quality.color } ?: TextSecondary,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "dBm",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary,
+                            modifier = Modifier.padding(bottom = 5.dp),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Pill(
+                        text = quality.label,
+                        foreground = quality.color,
+                        background = quality.color.copy(alpha = 0.14f),
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    ModemBtsBadge(provider = modem.operator)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = modem.networkType ?: "Jaringan --",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = AccentCyan,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+            HorizontalDivider(color = BorderDark)
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                InfoTile(label = "Cell ID", value = modem.displayCellId, weight = 1.35f)
+                InfoTile(label = "PCI", value = modem.displayPci, weight = 0.7f)
+                InfoTile(label = "Band", value = modem.displayBand, weight = 0.85f)
+                InfoTile(label = "eNB/gNB", value = modem.enodebId, weight = 1.1f)
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill(
+                    text = "EARFCN ${modem.displayEarfcn ?: "-"}",
+                    foreground = TextSecondary,
+                    background = TrackDark,
+                )
+                Pill(
+                    text = "TAC ${modem.tac ?: "-"}",
+                    foreground = TextSecondary,
+                    background = TrackDark,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModemBtsBadge(provider: String?) {
+    val text = "BTS • ${provider?.takeIf { it.isNotBlank() } ?: "-"}"
+    Box(
+        modifier = Modifier
+            .widthIn(max = 170.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(AccentCyan.copy(alpha = 0.14f))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+    ) {
+        Text(
+            text = text,
+            color = AccentCyan,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+// ---------------------------------------------------------------- metric grid
+
+@Composable
+private fun ModemMetricGrid(modem: ModemState) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ModemMetricCard(MetricKind.RSRP, modem.rsrp, Modifier.weight(1f))
+            ModemMetricCard(MetricKind.RSRQ, modem.rsrq, Modifier.weight(1f))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ModemMetricCard(MetricKind.SINR, modem.sinr, Modifier.weight(1f))
+            ModemMetricCard(MetricKind.RSSI, modem.rssi, Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun ModemMetricCard(
+    kind: MetricKind,
+    value: Float?,
+    modifier: Modifier = Modifier,
+) {
+    val quality = kind.quality(value)
+    val color = qualityColor(quality)
+    val display = value?.let { formatMetricValue(kind, it) } ?: "-"
+
+    GlassCard(modifier = modifier) {
+        Column(modifier = Modifier.padding(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = kind.label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TextSecondary,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                Text(
+                    text = quality.label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = color,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(
+                    text = display,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (value == null) TextSecondary else TextPrimary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = kind.unit,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            LinearProgressIndicator(
+                progress = { kind.percent(value) / 100f },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(7.dp)
+                    .clip(RoundedCornerShape(4.dp)),
+                color = color,
+                trackColor = TrackDark,
+            )
+        }
+    }
+}
+
+// ------------------------------------------------- local Wi-Fi (HP -> modem)
+
+@Composable
+private fun ModemLocalWifi(wifi: WifiInfo?, modem: ModemState) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (wifi != null) {
+            WifiInfoCard(wifi = wifi)
+        } else {
+            GlassCard {
+                Text(
+                    text = "Wi-Fi lokal HP tidak terbaca. Aktifkan Wi-Fi dan sambungkan ke jaringan modem.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    modifier = Modifier.padding(14.dp),
+                )
+            }
+        }
+
+        val hint = when {
+            modem.brand == ModemBrand.WIFI_ONLY ->
+                "Hubungkan ke Wi-Fi modem (mis. 192.168.0.1) untuk membaca sinyal BTS asli."
+
+            modem.brand == ModemBrand.HUAWEI ->
+                modem.message ?: "Adapter Huawei dasar: login ke modem untuk data BTS lengkap."
+
+            modem.brand == ModemBrand.ZTE && modem.signalDbm == null ->
+                "Data BTS belum terbaca — coba Login Modem atau tekan Deteksi."
+
+            else -> null
+        }
+        if (hint != null) ModemHintCard(hint)
+    }
+}
+
+@Composable
+private fun ModemHintCard(text: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(AccentCyan.copy(alpha = 0.08f))
+            .border(1.dp, AccentCyan.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+            .padding(13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = TextPrimary.copy(alpha = 0.9f),
+        )
+    }
+}
+
+// ---------------------------------------------------------------- login dialog
+
+@Composable
+private fun ModemLoginDialog(
+    gatewayIp: String,
+    isLoading: Boolean,
+    error: String?,
+    onDismiss: () -> Unit,
+    onSubmit: (String) -> Unit,
+    onClear: () -> Unit,
+) {
+    var password by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(CardDark)
+                .border(1.dp, AccentCyan.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.VpnKey,
+                    contentDescription = null,
+                    tint = AccentCyan,
+                    modifier = Modifier.size(22.dp),
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = "Login Modem ZTE",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+
+            Text(
+                text = "Gateway $gatewayIp · password admin hanya disimpan di perangkat ini dan " +
+                    "hanya dikirim ke jaringan lokal.",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
+            )
+
+            OutlinedTextField(
+                value = password,
+                onValueChange = { password = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                placeholder = { Text("Password admin modem", maxLines = 1, softWrap = false) },
+                visualTransformation = if (passwordVisible) {
+                    VisualTransformation.None
+                } else {
+                    PasswordVisualTransformation()
+                },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                trailingIcon = {
+                    IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                        Icon(
+                            imageVector = if (passwordVisible) {
+                                Icons.Rounded.VisibilityOff
+                            } else {
+                                Icons.Rounded.Visibility
+                            },
+                            contentDescription = if (passwordVisible) "Sembunyikan" else "Tampilkan",
+                            tint = TextSecondary,
+                        )
+                    }
+                },
+            )
+
+            if (!error.isNullOrBlank()) {
+                Text(
+                    text = error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = BadRed,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onClear,
+                    enabled = !isLoading,
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = null,
+                        tint = BadRed,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Hapus Password",
+                        color = BadRed,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+
+                Button(
+                    onClick = { if (password.isNotBlank()) onSubmit(password) },
+                    enabled = !isLoading && password.isNotBlank(),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AccentCyan,
+                        contentColor = OnAccentDark,
+                        disabledContainerColor = TrackDark,
+                        disabledContentColor = TextSecondary,
+                    ),
+                    modifier = Modifier.weight(1.2f),
+                ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            color = OnAccentDark,
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Text(
+                            text = "Simpan & Login",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

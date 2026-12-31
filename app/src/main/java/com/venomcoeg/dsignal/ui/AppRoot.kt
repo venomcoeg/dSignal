@@ -77,6 +77,7 @@ fun AppRoot() {
     val speedTest by viewModel.speedTest.collectAsStateWithLifecycle()
     val meterRunning by viewModel.speedMeterRunning.collectAsStateWithLifecycle()
     val phoneInfo by viewModel.phoneInfo.collectAsStateWithLifecycle()
+    val modem by viewModel.modem.collectAsStateWithLifecycle()
 
     var permissionEpoch by remember { mutableIntStateOf(0) }
     var autoRequested by remember { mutableStateOf(false) }
@@ -132,10 +133,15 @@ fun AppRoot() {
                         traffic = traffic,
                         speedTest = speedTest,
                         meterRunning = meterRunning,
+                        modem = modem,
                         onToggleMeter = viewModel::setSpeedMeterEnabled,
                         onSelectSim = viewModel::selectSim,
                         onRefresh = viewModel::refresh,
                         onSpeedTest = viewModel::runSpeedTest,
+                        onDetectModem = viewModel::detectModem,
+                        onLoginModem = viewModel::loginModem,
+                        onClearModemPassword = viewModel::clearModemPassword,
+                        onConsumeModemLoginEvent = viewModel::consumeModemLoginEvent,
                         onOpenPhoneInfo = { showPhoneInfo = true },
                         onOpenLocationSettings = { viewModel.openLocationSettings(context) },
                     )

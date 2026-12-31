@@ -1,0 +1,622 @@
+package com.venomcoeg.dsignal.data
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.wifi.WifiManager
+import android.util.Base64
+import com.venomcoeg.dsignal.model.ModemBrand
+import com.venomcoeg.dsignal.model.ModemConnStatus
+import com.venomcoeg.dsignal.model.ModemLoginEvent
+import com.venomcoeg.dsignal.model.ModemState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.URL
+
+/**
+ * Local-LAN modem signal fetcher.
+ *
+ * Talks directly to a home / mobile broadband CPE over the Wi-Fi LAN (no root, no
+ * internet dependency for the radio read):
+ *  - ZTE CPE (MyRepublic Air / MC8501 / MC801A ...): `goform_get_cmd_process` JSON,
+ *    optional local admin login (`goform_set_cmd_process` LOGIN) with cookie session,
+ *    plus an `index.html` regex fallback for guest mode.
+ *  - Huawei / Orbit: minimal brand detection through `/api/monitoring/status`.
+ *  - Plain Wi-Fi gateway with no modem API: [ModemBrand.WIFI_ONLY].
+ *
+ * The class owns an IO [CoroutineScope] and a short polling loop. Every network call
+ * has a ~2.5s timeout. The admin password is only kept in private SharedPreferences
+ * and memory, is never logged, and is only ever sent to the local gateway IP.
+ */
+class ModemSignalFetcher(context: Context) {
+
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val fetchMutex = Mutex()
+
+    private val cookies = LinkedHashMap<String, String>()
+
+    private val _state = MutableStateFlow(initialState())
+    val state: StateFlow<ModemState> = _state
+
+    // ------------------------------------------------------------------ lifecycle
+
+    private fun initialState(): ModemState {
+        val savedIp = prefs.getString(KEY_IP, null)?.takeIf { it.isNotBlank() }
+        return ModemState(
+            gatewayIp = discoverGateway(),
+            savedIp = savedIp,
+            activeIp = savedIp,
+            hasSavedPassword = prefs.getString(KEY_PASSWORD, null) != null,
+        )
+    }
+
+    init {
+        // Lightweight background refresh: known brands use a single endpoint, full
+        // detection is only repeated while the brand is still unknown / Wi-Fi only.
+        scope.launch {
+            while (isActive) {
+                try {
+                    val current = _state.value
+                    val ip = current.activeIp ?: current.savedIp ?: current.gatewayIp
+                    if (!ip.isNullOrBlank() && fetchMutex.tryLock()) {
+                        try {
+                            when (current.brand) {
+                                ModemBrand.ZTE -> queryZte(ip)
+                                ModemBrand.HUAWEI -> queryHuawei(ip)
+                                else -> fullDetect(ip, manual = false)
+                            }
+                        } finally {
+                            fetchMutex.unlock()
+                        }
+                    }
+                } catch (_: Throwable) {
+                    // Background polling must never crash the app.
+                }
+                delay(AUTO_REFRESH_MS)
+            }
+        }
+    }
+
+    fun shutdown() {
+        scope.cancel()
+    }
+
+    // ------------------------------------------------------------------ public API
+
+    /** Manual "Deteksi" action: normalises the IP and runs full brand detection. */
+    fun detectAndFetch(ipInput: String) {
+        scope.launch {
+            fetchMutex.withLock {
+                val ip = normalizeIp(ipInput)
+                _state.update {
+                    it.copy(
+                        isDetecting = true,
+                        activeIp = ip,
+                        message = null,
+                        gatewayIp = it.gatewayIp ?: discoverGateway(),
+                    )
+                }
+                try {
+                    fullDetect(ip, manual = true)
+                    val brand = _state.value.brand
+                    if (brand != ModemBrand.UNKNOWN) {
+                        prefs.edit().putString(KEY_IP, ip).apply()
+                        _state.update { it.copy(savedIp = ip) }
+                    }
+                } catch (t: Throwable) {
+                    _state.update {
+                        it.copy(
+                            status = ModemConnStatus.ERROR,
+                            message = "Deteksi modem gagal: ${t.message ?: "kesalahan jaringan lokal"}",
+                        )
+                    }
+                } finally {
+                    _state.update { it.copy(isDetecting = false) }
+                }
+            }
+        }
+    }
+
+    /** Persists the admin password, performs the ZTE login, then refreshes data. */
+    fun saveAndLogin(ipInput: String, password: String) {
+        val ip = normalizeIp(ipInput)
+        prefs.edit().putString(KEY_PASSWORD, password).apply()
+        _state.update {
+            it.copy(
+                activeIp = ip,
+                hasSavedPassword = true,
+                isLoggingIn = true,
+                message = null,
+            )
+        }
+        scope.launch {
+            fetchMutex.withLock {
+                val ok = try {
+                    loginZte(ip, password)
+                } catch (_: Throwable) {
+                    false
+                }
+                if (ok) {
+                    _state.update {
+                        it.copy(
+                            status = ModemConnStatus.LOGGED_IN,
+                            isLoggingIn = false,
+                            loginEvent = ModemLoginEvent(
+                                id = System.currentTimeMillis(),
+                                success = true,
+                                message = "Login modem berhasil",
+                            ),
+                        )
+                    }
+                    runCatching { queryZte(ip) }
+                } else {
+                    _state.update {
+                        it.copy(
+                            status = if (it.brand == ModemBrand.ZTE) {
+                                ModemConnStatus.GUEST
+                            } else {
+                                it.status
+                            },
+                            isLoggingIn = false,
+                            loginEvent = ModemLoginEvent(
+                                id = System.currentTimeMillis(),
+                                success = false,
+                                message = "Login gagal. Periksa password admin modem.",
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun clearPassword() {
+        prefs.edit().remove(KEY_PASSWORD).apply()
+        cookies.clear()
+        _state.update { it.copy(hasSavedPassword = false) }
+    }
+
+    fun consumeLoginEvent() {
+        _state.update { it.copy(loginEvent = null) }
+    }
+
+    // ------------------------------------------------------------------ detection
+
+    private suspend fun fullDetect(ip: String, manual: Boolean) {
+        if (manual) {
+            _state.update { it.copy(status = ModemConnStatus.DETECTING) }
+        }
+
+        // 1) ZTE JSON command endpoint.
+        val zteResult = runCatching { queryZte(ip) }.getOrNull()
+        if (zteResult == true) return
+
+        // 2) Fetch the web shell once; reuse for ZTE-HTML / Huawei hints.
+        val base = baseUrl(ip)
+        val index = httpRequest("GET", "$base/index.html", null)
+        val root = index ?: httpRequest("GET", "$base/", null)
+        val html = root?.body
+        val server = root?.server.orEmpty()
+
+        if (html != null && looksLikeZteHtml(html, server)) {
+            applyZteHtmlFallback(ip, html)
+            _state.update {
+                it.copy(
+                    brand = ModemBrand.ZTE,
+                    status = ModemConnStatus.GUEST,
+                    activeIp = ip,
+                    message = "ZTE CPE terdeteksi (mode tamu / HTML)",
+                    updatedAt = System.currentTimeMillis(),
+                )
+            }
+            return
+        }
+
+        // 3) Huawei / Orbit monitoring API.
+        val huawei = runCatching { queryHuawei(ip) }.getOrNull()
+        if (huawei == true) return
+
+        if (html != null && (html.contains("huawei", ignoreCase = true) ||
+                server.contains("huawei", ignoreCase = true))
+        ) {
+            _state.update {
+                it.copy(
+                    brand = ModemBrand.HUAWEI,
+                    status = ModemConnStatus.GUEST,
+                    activeIp = ip,
+                    message = "Huawei / Orbit terdeteksi (adapter dasar)",
+                    updatedAt = System.currentTimeMillis(),
+                )
+            }
+            return
+        }
+
+        // 4) Plain Wi-Fi gateway.
+        _state.update {
+            it.copy(
+                brand = ModemBrand.WIFI_ONLY,
+                status = ModemConnStatus.WIFI_ONLY,
+                activeIp = ip,
+                message = "Tidak ada API modem seluler di gateway ini (Wi-Fi standar).",
+                updatedAt = System.currentTimeMillis(),
+            )
+        }
+    }
+
+    /** Returns true when a ZTE JSON payload was parsed and applied. */
+    private suspend fun queryZte(ip: String): Boolean {
+        val base = baseUrl(ip)
+        val url = "$base/goform/goform_get_cmd_process?isTest=false&multi_data=1" +
+            "&cmd=${ZTE_CMD}&_=${System.currentTimeMillis()}"
+        var response = httpRequest("GET", url, null)
+        var body = response?.body
+
+        var map = body?.let { parseZteCommands(it) }
+
+        // Expired / missing session with a stored password -> one auto re-login retry.
+        if ((map == null || map.none { it.value.isNotBlank() }) && hasSavedPassword()) {
+            val password = prefs.getString(KEY_PASSWORD, null)
+            if (!password.isNullOrBlank()) {
+                val relogged = runCatching { loginZte(ip, password) }.getOrDefault(false)
+                if (relogged) {
+                    response = httpRequest("GET", url, null)
+                    body = response?.body
+                    map = body?.let { parseZteCommands(it) }
+                }
+            }
+        }
+
+        if (map == null || map.isEmpty()) {
+            // Even without JSON, try the HTML shell for the headline signal/operator.
+            val html = httpRequest("GET", "${baseUrl(ip)}/index.html", null)?.body
+            if (html != null && looksLikeZteHtml(html, response?.server.orEmpty())) {
+                applyZteHtmlFallback(ip, html)
+                _state.update {
+                    it.copy(
+                        brand = ModemBrand.ZTE,
+                        activeIp = ip,
+                        status = if (it.status == ModemConnStatus.LOGGED_IN) {
+                            ModemConnStatus.LOGGED_IN
+                        } else {
+                            ModemConnStatus.GUEST
+                        },
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                }
+                return true
+            }
+            return false
+        }
+
+        applyZteMap(ip, map)
+        return true
+    }
+
+    private fun applyZteMap(ip: String, m: Map<String, String>) {
+        fun num(key: String): Float? = m[key]?.trim()
+            ?.takeIf { it.isNotBlank() && it != "null" && it != "-" }
+            ?.toFloatOrNull()
+
+        val lteRsrp = num("lte_rsrp") ?: num("rsrp")
+        val nrRsrp = num("nr_rsrp")
+        val rsrp = num("rsrp") ?: lteRsrp ?: nrRsrp
+        val rssi = num("rssi")
+        val primary = nrRsrp ?: lteRsrp ?: rsrp ?: rssi
+
+        val loggedIn = _state.value.status == ModemConnStatus.LOGGED_IN ||
+            m["loginfo"]?.contains("ok", ignoreCase = true) == true
+
+        _state.update {
+            it.copy(
+                brand = ModemBrand.ZTE,
+                activeIp = ip,
+                status = if (loggedIn) ModemConnStatus.LOGGED_IN else ModemConnStatus.GUEST,
+                message = null,
+                updatedAt = System.currentTimeMillis(),
+                signalBar = m["signalbar"]?.toIntOrNull() ?: it.signalBar,
+                networkType = m["network_type"]?.takeIf { v -> v.isNotBlank() && v != "null" }
+                    ?: it.networkType,
+                operator = m["network_provider"]?.takeIf { v -> v.isNotBlank() && v != "null" }
+                    ?: it.operator,
+                signalDbm = primary?.let { v -> kotlin.math.roundToInt(v) } ?: it.signalDbm,
+                rssi = rssi ?: it.rssi,
+                rsrp = rsrp ?: it.rsrp,
+                rsrq = num("rsrq") ?: it.rsrq,
+                sinr = num("sinr") ?: it.sinr,
+                lteRsrp = lteRsrp ?: it.lteRsrp,
+                nrRsrp = nrRsrp ?: it.nrRsrp,
+                cellId = m["cell_id"]?.clean() ?: it.cellId,
+                lteCellId = m["lte_cell_id"]?.clean() ?: it.lteCellId,
+                nrCellId = m["nr_cell_id"]?.clean() ?: it.nrCellId,
+                pci = m["pci"]?.clean() ?: it.pci,
+                ltePci = m["lte_pci"]?.clean() ?: it.ltePci,
+                nrPci = m["nr_pci"]?.clean() ?: it.nrPci,
+                enodebId = m["enodeb_id"]?.clean() ?: it.enodebId,
+                lteBand = m["lte_band"]?.clean() ?: it.lteBand,
+                nrBand = m["nr_band"]?.clean() ?: it.nrBand,
+                earfcn = m["earfcn"]?.clean() ?: it.earfcn,
+                arfcn = m["arfcn"]?.clean() ?: it.arfcn,
+                tac = m["tac"]?.clean() ?: it.tac,
+            )
+        }
+    }
+
+    private fun applyZteHtmlFallback(ip: String, html: String) {
+        val dbm = Regex("""Signal\s*strength[^-\d]{0,20}(-?\d{1,3})\s*dBm""", RegexOption.IGNORE_CASE)
+            .find(html)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?: Regex("""(-?\d{2,3})\s*dBm""").find(html)?.groupValues?.getOrNull(1)?.toIntOrNull()
+
+        val operator = Regex(
+            """network_provider["']?\s*[:=]\s*["']([^"']{2,40})["']""",
+            RegexOption.IGNORE_CASE,
+        ).find(html)?.groupValues?.getOrNull(1)?.trim()
+            ?: Regex(
+                """Operator[\s\S]{0,120}?>([A-Za-z0-9 ._\-]{2,40})<""",
+                RegexOption.IGNORE_CASE,
+            ).find(html)?.groupValues?.getOrNull(1)?.trim()
+
+        _state.update {
+            it.copy(
+                activeIp = ip,
+                signalDbm = dbm ?: it.signalDbm,
+                operator = operator ?: it.operator,
+            )
+        }
+    }
+
+    /** Minimal Huawei / Orbit adapter: detect the API and read a few headline fields. */
+    private suspend fun queryHuawei(ip: String): Boolean {
+        val result = httpRequest("GET", "${baseUrl(ip)}/api/monitoring/status", null) ?: return false
+        val body = result.body ?: return false
+        val looksHuawei = body.contains("<response>", ignoreCase = true) &&
+            (body.contains("ConnectionStatus") || body.contains("SignalIcon") ||
+                body.contains("CurrentNetworkType") || body.contains("SignalLevel")) ||
+            body.contains("<code>100002</code>") || body.contains("<code>100003</code>") ||
+            result.server.contains("huawei", ignoreCase = true)
+        if (!looksHuawei) return false
+
+        fun tag(name: String): String? =
+            Regex("<$name>([^<]*)</$name>", RegexOption.IGNORE_CASE)
+                .find(body)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }
+
+        val icon = tag("SignalIcon")?.toIntOrNull() ?: tag("SignalLevel")?.toIntOrNull()
+        val netType = tag("CurrentNetworkTypeEx") ?: tag("CurrentNetworkType")
+        val provider = tag("NetworkName") ?: tag("OperatorName")
+
+        _state.update {
+            it.copy(
+                brand = ModemBrand.HUAWEI,
+                status = ModemConnStatus.GUEST,
+                activeIp = ip,
+                signalBar = icon ?: it.signalBar,
+                networkType = netType ?: it.networkType,
+                operator = provider ?: it.operator,
+                message = "Huawei / Orbit terdeteksi — pembacaan BTS lanjutan belum didukung adapter ini.",
+                updatedAt = System.currentTimeMillis(),
+            )
+        }
+        return true
+    }
+
+    // ------------------------------------------------------------------ ZTE login
+
+    private fun loginZte(ip: String, password: String): Boolean {
+        val encodedPassword = Base64.encodeToString(
+            password.toByteArray(Charsets.UTF_8),
+            Base64.NO_WRAP,
+        )
+        val form = "isTest=false&goformId=LOGIN&password=$encodedPassword"
+        val result = httpRequest(
+            method = "POST",
+            urlStr = "${baseUrl(ip)}/goform/goform_set_cmd_process",
+            formBody = form,
+        ) ?: return false
+
+        val body = result.body.orEmpty()
+        // Typical ZTE firmware answers {"result":"0"} / "success" on a good login.
+        val code = Regex(""""result"\s*:\s*"?([^",}]+)"?""").find(body)
+            ?.groupValues?.getOrNull(1)?.trim()
+        val accepted = code == null || code == "0" || code.equals("success", true) ||
+            code.equals("OK", true)
+        // A login page / explicit error code means the credentials were rejected.
+        val rejected = code != null && code !in setOf("0", "success", "OK") &&
+            code.toIntOrNull()?.let { it > 0 } == true
+        return accepted && !rejected
+    }
+
+    // ------------------------------------------------------------------ HTTP core
+
+    private data class HttpResult(val code: Int, val body: String?, val server: String)
+
+    private fun httpRequest(method: String, urlStr: String, formBody: String?): HttpResult? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
+                requestMethod = method
+                instanceFollowRedirects = false
+                setRequestProperty("Accept", "application/json, text/html, application/xml, */*")
+                setRequestProperty("User-Agent", "dSignal-Android/1.0")
+                if (method == "POST") {
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                }
+                buildCookieHeader()?.let { setRequestProperty("Cookie", it) }
+            }
+            if (method == "POST" && formBody != null) {
+                conn.outputStream.use { it.write(formBody.toByteArray(Charsets.UTF_8)) }
+            }
+
+            val code = conn.responseCode
+            captureCookies(conn)
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.use { it.readBytes() }?.toString(Charsets.UTF_8)
+            HttpResult(code = code, body = body, server = conn.getHeaderField("Server").orEmpty())
+        } catch (_: Throwable) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun captureCookies(conn: HttpURLConnection) {
+        try {
+            conn.headerFields?.forEach { (key, values) ->
+                if (key != null && key.equals("Set-Cookie", ignoreCase = true)) {
+                    values.forEach { raw ->
+                        val pair = raw.substringBefore(';').trim()
+                        val idx = pair.indexOf('=')
+                        if (idx > 0) {
+                            cookies[pair.substring(0, idx)] = pair.substring(idx + 1)
+                        }
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            // Cookie capture is best-effort.
+        }
+    }
+
+    private fun buildCookieHeader(): String? {
+        if (cookies.isEmpty()) return null
+        return cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
+    }
+
+    // ------------------------------------------------------------------ gateway
+
+    private fun discoverGateway(): String? {
+        // 1) ConnectivityManager link properties (modern, no location needed).
+        runCatching {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val network = cm?.activeNetwork
+            val routes = network?.let { cm.getLinkProperties(it) }?.routes
+            routes?.forEach { route ->
+                val gw = route.gateway
+                if (gw is Inet4Address) {
+                    val host = gw.hostAddress
+                    if (!host.isNullOrBlank() && host != "0.0.0.0") return host
+                }
+            }
+        }
+
+        // 2) Legacy DhcpInfo gateway (little-endian int).
+        return runCatching {
+            val wm = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            @Suppress("DEPRECATION")
+            val raw = wm?.dhcpInfo?.gateway ?: 0
+            if (raw == 0) null else {
+                "${raw and 0xFF}.${(raw shr 8) and 0xFF}.${(raw shr 16) and 0xFF}.${(raw shr 24) and 0xFF}"
+            }
+        }.getOrNull()
+    }
+
+    /** Ensures a bare gateway host becomes an absolute http(s) base URL. */
+    private fun baseUrl(ip: String): String {
+        val v = ip.trim().trimEnd('/')
+        return if (v.startsWith("http://", ignoreCase = true) ||
+            v.startsWith("https://", ignoreCase = true)
+        ) {
+            v
+        } else {
+            "http://$v"
+        }
+    }
+
+    private fun normalizeIp(input: String?): String {
+        val raw = input?.trim().orEmpty()
+        if (raw.isBlank()) {
+            return _state.value.savedIp ?: _state.value.gatewayIp ?: DEFAULT_GATEWAY
+        }
+        var v = raw
+            .removePrefix("http://")
+            .removePrefix("https://")
+            .removePrefix("HTTP://")
+            .removePrefix("HTTPS://")
+        val slash = v.indexOf('/')
+        if (slash >= 0) v = v.substring(0, slash)
+        // Strip a possible port for the host part used in paths.
+        val colon = v.indexOf(':')
+        if (colon >= 0) v = v.substring(0, colon)
+        return v.ifBlank { DEFAULT_GATEWAY }
+    }
+
+    private fun hasSavedPassword(): Boolean =
+        prefs.getString(KEY_PASSWORD, null)?.isNotBlank() == true
+
+    private fun parseZteCommands(body: String): Map<String, String>? {
+        val trimmed = body.trim()
+        if (!trimmed.startsWith("{")) return null
+        return try {
+            val json = JSONObject(trimmed)
+            val out = HashMap<String, String>(json.length())
+            val keys = json.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val value = json.opt(key)
+                out[key] = value?.toString().orEmpty()
+            }
+            out
+        } catch (_: Throwable) {
+            // Some firmware wraps the JSON; try the first {...} block.
+            val start = trimmed.indexOf('{')
+            val end = trimmed.lastIndexOf('}')
+            if (start >= 0 && end > start) {
+                runCatching {
+                    val json = JSONObject(trimmed.substring(start, end + 1))
+                    val out = HashMap<String, String>(json.length())
+                    val keys = json.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        out[key] = json.opt(key)?.toString().orEmpty()
+                    }
+                    out
+                }.getOrNull()
+            } else {
+                null
+            }
+        }
+    }
+
+    private fun looksLikeZteHtml(html: String, server: String): Boolean {
+        val h = html.lowercase()
+        return h.contains("goform") || h.contains("zte") ||
+            h.contains("mc8501") || h.contains("mc801") ||
+            server.lowercase().contains("zte")
+    }
+
+    private fun String.clean(): String? =
+        trim().takeIf { it.isNotBlank() && it != "null" && it != "-" && it != "0" }
+
+    companion object {
+        private const val PREFS_NAME = "modem_prefs"
+        private const val KEY_IP = "modem_gateway_ip"
+        private const val KEY_PASSWORD = "modem_admin_password"
+        private const val DEFAULT_GATEWAY = "192.168.0.1"
+        private const val CONNECT_TIMEOUT_MS = 1500
+        private const val READ_TIMEOUT_MS = 2500
+        private const val AUTO_REFRESH_MS = 6000L
+
+        private val ZTE_CMD = listOf(
+            "signalbar", "network_type", "rssi", "rsrp", "rsrq", "sinr",
+            "lte_rsrp", "nr_rsrp", "cell_id", "lte_cell_id", "nr_cell_id",
+            "lte_pci", "nr_pci", "enodeb_id", "lte_band", "nr_band",
+            "earfcn", "arfcn", "tac", "network_provider",
+        ).joinToString(",")
+    }
+}
