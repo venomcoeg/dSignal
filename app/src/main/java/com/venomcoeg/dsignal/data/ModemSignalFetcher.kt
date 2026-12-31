@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import org.json.JSONObject
+import java.security.MessageDigest
 import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.URL
@@ -465,44 +466,119 @@ class ModemSignalFetcher(context: Context) {
     // ------------------------------------------------------------------ ZTE login
 
     private fun loginZte(ip: String, password: String): Boolean {
+        val base = baseUrl(ip)
+        val loginUrl = "$base/goform/goform_set_cmd_process"
+
+        // Attempt 1: Base64(password) — used by older / some MC8501 firmware.
         val encodedPassword = Base64.encodeToString(
             password.toByteArray(Charsets.UTF_8),
             Base64.NO_WRAP,
         )
-        val form = "isTest=false&goformId=LOGIN&password=$encodedPassword"
-        val result = httpRequest(
+        val first = httpRequest(
             method = "POST",
-            urlStr = "${baseUrl(ip)}/goform/goform_set_cmd_process",
-            formBody = form,
+            urlStr = loginUrl,
+            formBody = "isTest=false&goformId=LOGIN&password=$encodedPassword",
         ) ?: run {
             _state.update { it.copy(lastHttpInfo = "Auth: gateway tidak merespons (POST LOGIN)") }
             return false
         }
+        if (acceptZteLogin(first, ip, "Base64")) return true
 
-        val body = result.body.orEmpty()
-        // On MC8501 / MyRepublic Air a good login answers {"result":"0"}.
-        val code = Regex(""""result"\s*:\s*"?([^",}]+)"?""").find(body)
+        // Attempt 2: newer firmware expects SHA256(SHA256(password) + LD) uppercase hex.
+        val ldResponse = httpRequest(
+            method = "GET",
+            urlStr = "$base/goform/goform_get_cmd_process?isTest=false&cmd=LD&multi_data=1",
+            formBody = null,
+        )
+        val ld = Regex(""""LD"\s*:\s*"?([^",}]+)"?""")
+            .find(ldResponse?.body.orEmpty())
             ?.groupValues?.getOrNull(1)?.trim()
-        val success = code == "0" || code.equals("success", true)
+            ?.takeIf { it.isNotBlank() && !it.equals("null", true) }
+
+        if (!ld.isNullOrBlank()) {
+            val innerSha = sha256Hex(password.toByteArray(Charsets.UTF_8))
+            val hashed = sha256Hex((innerSha + ld).toByteArray(Charsets.UTF_8)).uppercase()
+            val second = httpRequest(
+                method = "POST",
+                urlStr = loginUrl,
+                formBody = "isTest=false&goformId=LOGIN&password=$hashed",
+            )
+            if (second != null && acceptZteLogin(second, ip, "LD/SHA256")) return true
+            val snippet = shortBody(second?.body, second?.code ?: 0)
+            _state.update {
+                it.copy(lastHttpInfo = "Auth: LD/SHA256 gagal · $snippet")
+            }
+            return false
+        }
+
+        val snippet = shortBody(first.body, first.code)
+        _state.update {
+            it.copy(lastHttpInfo = "Auth: Base64 gagal · $snippet (LD tidak tersedia)")
+        }
+        return false
+    }
+
+    /** Extracts a short, single-line raw response snippet for the login debug line. */
+    private fun shortBody(body: String?, code: Int): String {
+        val clean = body?.trim()?.replace(Regex("\\s+"), " ")?.take(80).orEmpty()
+        return "HTTP $code${if (clean.isNotEmpty()) ": $clean" else ""}"
+    }
+
+    /**
+     * Accepts `result == "0"` (or "success") directly. On 302/303 the cookies from
+     * Set-Cookie have already been stored by [httpRequest], so the session is
+     * verified with `cmd=loginfo` before declaring success.
+     */
+    private fun acceptZteLogin(result: HttpResult, ip: String, scheme: String): Boolean {
+        val code = Regex(""""result"\s*:\s*"?([^",}]+)"?""")
+            .find(result.body.orEmpty())?.groupValues?.getOrNull(1)?.trim()
+        val explicitOk = code == "0" || code.equals("success", true)
+        val redirected = result.code == 302 || result.code == 303
+        val sessionOk = if (!explicitOk && redirected) verifyZteSession(ip) else false
+        val success = explicitOk || sessionOk
         _state.update {
             it.copy(
                 lastHttpInfo = if (success) {
-                    "Auth: login sukses (HTTP ${result.code}, result=0)"
+                    "Auth: $scheme sukses · ${shortBody(result.body, result.code)}"
                 } else {
-                    when {
-                        code != null -> "Auth: kode $code (perlu AD/SHA256?)"
-                        result.code !in 200..299 -> "Auth: HTTP ${result.code}"
-                        else -> "Auth: respons bukan JSON (perlu AD/SHA256?)"
-                    }
+                    "Auth: $scheme · ${shortBody(result.body, result.code)}${
+                        if (redirected) " (loginfo belum ok)" else ""
+                    }"
                 },
             )
         }
         return success
     }
 
+    /** Public session check used after a 302/303 login redirect. */
+    private fun verifyZteSession(ip: String): Boolean {
+        val url = "${baseUrl(ip)}/goform/goform_get_cmd_process?isTest=false&cmd=loginfo&multi_data=1"
+        val result = httpRequest("GET", url, null) ?: return false
+        val body = result.body.orEmpty()
+        val loginfoOk = body.contains("ok", ignoreCase = true)
+        val hasSignal = runCatching { parseZteCommands(body) }.getOrNull()
+            ?.any { (k, v) ->
+                k in setOf("rssi", "rsrp", "lte_rsrp", "nr_rsrp", "signalbar") && v.isNotBlank()
+            } == true
+        val ok = loginfoOk || hasSignal
+        if (ok) {
+            _state.update { it.copy(lastHttpInfo = "Auth: sesi aktif (loginfo OK, HTTP ${result.code})") }
+        }
+        return ok
+    }
+
+    private fun sha256Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+
     // ------------------------------------------------------------------ HTTP core
 
-    private data class HttpResult(val code: Int, val body: String?, val server: String)
+    private data class HttpResult(
+        val code: Int,
+        val body: String?,
+        val server: String,
+        val location: String? = null,
+    )
 
     private fun httpRequest(method: String, urlStr: String, formBody: String?): HttpResult? {
         val origin = originOf(urlStr)
@@ -536,7 +612,12 @@ class ModemSignalFetcher(context: Context) {
             captureCookies(conn)
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val body = stream?.use { it.readBytes() }?.toString(Charsets.UTF_8)
-            HttpResult(code = code, body = body, server = conn.getHeaderField("Server").orEmpty())
+            HttpResult(
+                code = code,
+                body = body,
+                server = conn.getHeaderField("Server").orEmpty(),
+                location = conn.getHeaderField("Location"),
+            )
         } catch (_: Throwable) {
             null
         } finally {
