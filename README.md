@@ -1,3 +1,5 @@
+<img src="dSignal-logo.png" alt="dSignal icon" width="96" align="right" />
+
 # dSignal
 
 Native Android signal & network dashboard — **Kotlin + Jetpack Compose (Material 3)** with a
@@ -30,6 +32,14 @@ dark cyber-tech theme. Package: `com.venomcoeg.dsignal`. Min SDK 26, target/comp
   `com.android.phone.settings.RadioInfo` screen and falls back to `*#*#4636#*#*` in the dialer.
 
 ## Changelog
+
+### v1.0.2 (versionCode 3)
+- Replaced the launcher icon with the new minimalist **d** logo: cyan `d` with a neon emerald
+  accent dot on a dark cyber grid background.
+- Regenerated legacy (`ic_launcher`, `ic_launcher_round`) and adaptive foreground icons for
+  mdpi / hdpi / xhdpi / xxhdpi / xxxhdpi, with safe-zone padding for adaptive masks.
+- Adaptive icon XML now references `@color/ds_icon_background` and
+  `@mipmap/ic_launcher_foreground`; monochrome mask updated to the new mark.
 
 ### v1.0.1 (versionCode 2)
 - Refined `WifiInfoCard`: left-aligned band label (`5 GHz` / `2.4 GHz`) above the signal bars,
