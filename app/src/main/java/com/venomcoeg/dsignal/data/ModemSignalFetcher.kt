@@ -24,6 +24,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.URL
+import kotlin.math.roundToInt
 
 /**
  * Local-LAN modem signal fetcher.
@@ -333,7 +334,7 @@ class ModemSignalFetcher(context: Context) {
                     ?: it.networkType,
                 operator = m["network_provider"]?.takeIf { v -> v.isNotBlank() && v != "null" }
                     ?: it.operator,
-                signalDbm = primary?.let { v -> kotlin.math.roundToInt(v) } ?: it.signalDbm,
+                signalDbm = primary?.roundToInt() ?: it.signalDbm,
                 rssi = rssi ?: it.rssi,
                 rsrp = rsrp ?: it.rsrp,
                 rsrq = num("rsrq") ?: it.rsrq,
