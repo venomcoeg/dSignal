@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -57,6 +58,7 @@ import com.venomcoeg.dsignal.ui.components.Pill
 import com.venomcoeg.dsignal.ui.components.SignalBars
 import com.venomcoeg.dsignal.ui.components.formatMetricValue
 import com.venomcoeg.dsignal.ui.components.qualityColor
+import com.venomcoeg.dsignal.ui.theme.AccentCardDark
 import com.venomcoeg.dsignal.ui.theme.AccentCyan
 import com.venomcoeg.dsignal.ui.theme.BorderDark
 import com.venomcoeg.dsignal.ui.theme.OnAccentDark
@@ -82,7 +84,7 @@ fun DashboardScreen(
     onSelectSim: (Int) -> Unit,
     onRefresh: () -> Unit,
     onSpeedTest: () -> Unit,
-    onOpenNetworkInfo: () -> Unit,
+    onOpenPhoneInfo: () -> Unit,
     onOpenLocationSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -123,7 +125,7 @@ fun DashboardScreen(
         HeroCard(snapshot = snapshot)
         MetricGrid(snapshot = snapshot)
         TrafficSection(traffic = traffic, speedTest = speedTest, onSpeedTest = onSpeedTest)
-        QuickActions(onRefresh = onRefresh, onOpenNetworkInfo = onOpenNetworkInfo)
+        QuickActions(onRefresh = onRefresh, onOpenPhoneInfo = onOpenPhoneInfo)
 
         Spacer(modifier = Modifier.height(6.dp))
     }
@@ -596,25 +598,10 @@ private fun TrafficSection(
             val downloadMbps = speedTest.downloadMbps
             val uploadMbps = speedTest.uploadMbps
             if (downloadMbps != null || uploadMbps != null) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "Hasil",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = TextSecondary,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = String.format(Locale.US, "DL %.2f Mbps", downloadMbps ?: 0.0),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = SignalGreen,
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        text = String.format(Locale.US, "UL %.2f Mbps", uploadMbps ?: 0.0),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = AccentCyan,
-                    )
-                }
+                SpeedTestResultCard(
+                    downloadMbps = downloadMbps,
+                    uploadMbps = uploadMbps,
+                )
             }
 
             speedTest.error?.let { error ->
@@ -634,6 +621,80 @@ private fun TrafficSection(
             }
         }
     }
+}
+
+/**
+ * Compact accent card for the Quick Speed Test result. The title sits on its own
+ * centered line and the DL / UL values share a second line with a thin divider,
+ * every text forced to a single non-wrapping line (fixes "Hasil" being split).
+ */
+@Composable
+private fun SpeedTestResultCard(
+    downloadMbps: Double?,
+    uploadMbps: Double?,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(AccentCardDark)
+            .border(1.dp, AccentCyan.copy(alpha = 0.3f), RoundedCornerShape(12.dp))
+            .padding(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = "Hasil Speed Test",
+            color = AccentCyan,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.8.sp,
+            maxLines = 1,
+            softWrap = false,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            SpeedResultValue(
+                text = String.format(Locale.US, "↓ DL %.2f Mbps", downloadMbps ?: 0.0),
+                color = SignalGreen,
+                modifier = Modifier.weight(1f),
+            )
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(16.dp)
+                    .background(AccentCyan.copy(alpha = 0.35f)),
+            )
+            SpeedResultValue(
+                text = String.format(Locale.US, "↑ UL %.2f Mbps", uploadMbps ?: 0.0),
+                color = AccentCyan,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SpeedResultValue(
+    text: String,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text = text,
+        color = color,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        softWrap = false,
+        textAlign = TextAlign.Center,
+        modifier = modifier,
+    )
 }
 
 @Composable
@@ -704,7 +765,7 @@ private fun TotalChip(label: String, value: String, modifier: Modifier = Modifie
 // ---------------------------------------------------------------- quick actions
 
 @Composable
-private fun QuickActions(onRefresh: () -> Unit, onOpenNetworkInfo: () -> Unit) {
+private fun QuickActions(onRefresh: () -> Unit, onOpenPhoneInfo: () -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         OutlinedButton(
             onClick = onRefresh,
@@ -722,7 +783,7 @@ private fun QuickActions(onRefresh: () -> Unit, onOpenNetworkInfo: () -> Unit) {
             Text(text = "Refresh BTS", color = TextPrimary, style = MaterialTheme.typography.labelMedium)
         }
         OutlinedButton(
-            onClick = onOpenNetworkInfo,
+            onClick = onOpenPhoneInfo,
             modifier = Modifier.weight(1f),
             shape = RoundedCornerShape(14.dp),
             border = androidx.compose.foundation.BorderStroke(1.dp, BorderDark),

@@ -8,9 +8,11 @@ import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.venomcoeg.dsignal.data.SpeedTestRunner
+import com.venomcoeg.dsignal.model.PhoneInfoData
 import com.venomcoeg.dsignal.model.SignalSnapshot
 import com.venomcoeg.dsignal.model.SpeedTestState
 import com.venomcoeg.dsignal.model.TrafficState
+import com.venomcoeg.dsignal.monitor.PhoneInfoRepository
 import com.venomcoeg.dsignal.monitor.SignalRepository
 import com.venomcoeg.dsignal.monitor.TrafficMonitor
 import com.venomcoeg.dsignal.service.SpeedMeterState
@@ -25,6 +27,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 /**
  * Single-screen MVVM hub: polls the radio repository every 1.2s, mirrors the process wide
@@ -33,10 +36,14 @@ import kotlinx.coroutines.withContext
 class DashboardViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = SignalRepository(application)
+    private val phoneInfoRepository = PhoneInfoRepository(application)
     private val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     private val _snapshot = MutableStateFlow(SignalSnapshot())
     val snapshot: StateFlow<SignalSnapshot> = _snapshot.asStateFlow()
+
+    private val _phoneInfo = MutableStateFlow(PhoneInfoData())
+    val phoneInfo: StateFlow<PhoneInfoData> = _phoneInfo.asStateFlow()
 
     val traffic: StateFlow<TrafficState> = TrafficMonitor.state
     val speedMeterRunning: StateFlow<Boolean> = SpeedMeterState.running
@@ -55,20 +62,52 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
         }
         viewModelScope.launch {
             while (isActive) {
-                _snapshot.value = withContext(Dispatchers.IO) {
-                    repository.read(_selectedSubId.value)
-                }
+                val (snapshot, phoneInfo) = readSnapshotAndPhoneInfo()
+                _snapshot.value = snapshot
+                _phoneInfo.value = phoneInfo
                 delay(POLL_INTERVAL_MS)
             }
         }
     }
 
-    /** Immediate re-read (Refresh BTS button). */
+    /** Reads the dashboard snapshot and the in-app phone info in one IO pass. */
+    private suspend fun readSnapshotAndPhoneInfo(): Pair<SignalSnapshot, PhoneInfoData> =
+        withContext(Dispatchers.IO) {
+            val snapshot = repository.read(_selectedSubId.value)
+            val phoneInfo = runCatching {
+                phoneInfoRepository.read(snapshot.selectedSubId)
+            }.getOrNull() ?: PhoneInfoData()
+            snapshot to mergeSignalIntoPhoneInfo(snapshot, phoneInfo)
+        }
+
+    /**
+     * The dashboard derives a more accurate signal level / dBm from CellInfo
+     * (when location is enabled); reuse it on the Phone Info screen and fall
+     * back to the framework SignalStrength level otherwise.
+     */
+    private fun mergeSignalIntoPhoneInfo(
+        snapshot: SignalSnapshot,
+        phoneInfo: PhoneInfoData,
+    ): PhoneInfoData {
+        val dbm = snapshot.heroValue?.roundToInt()
+        val level = if (snapshot.signalLevel > 0) {
+            snapshot.signalLevel
+        } else {
+            phoneInfo.signalLevel
+        }
+        return phoneInfo.copy(
+            signalLevel = level,
+            signalDbm = dbm ?: phoneInfo.signalDbm,
+            signalMetric = snapshot.heroLabel,
+        )
+    }
+
+    /** Immediate re-read (Refresh BTS button / SIM switch). */
     fun refresh() {
         viewModelScope.launch {
-            _snapshot.value = withContext(Dispatchers.IO) {
-                repository.read(_selectedSubId.value)
-            }
+            val (snapshot, phoneInfo) = readSnapshotAndPhoneInfo()
+            _snapshot.value = snapshot
+            _phoneInfo.value = phoneInfo
         }
     }
 

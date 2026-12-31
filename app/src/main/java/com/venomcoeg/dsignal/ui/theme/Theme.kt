@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.sp
 val BackgroundDark = Color(0xFF0D1117)
 val CardDark = Color(0xFF161B22)
 val CardAltDark = Color(0xFF10151C)
+val AccentCardDark = Color(0xFF111B24)
 val BorderDark = Color(0xFF30363D)
 val AccentCyan = Color(0xFF00E5FF)
 val SignalGreen = Color(0xFF00E676)

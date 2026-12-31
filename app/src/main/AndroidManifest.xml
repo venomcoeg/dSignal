@@ -15,6 +15,10 @@
     <!-- Telephony state: operator, network type, dual SIM subscriptions -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
 
+    <!-- Optional: pre-filled MSISDN on the in-app Phone Info screen (Android 11+).
+         The screen still works and shows N/A when this is not granted. -->
+    <uses-permission android:name="android.permission.READ_PHONE_NUMBERS" />
+
     <!-- Persistent speed meter notification -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 

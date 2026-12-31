@@ -2,6 +2,7 @@ package com.venomcoeg.dsignal.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -75,9 +76,14 @@ fun AppRoot() {
     val traffic by viewModel.traffic.collectAsStateWithLifecycle()
     val speedTest by viewModel.speedTest.collectAsStateWithLifecycle()
     val meterRunning by viewModel.speedMeterRunning.collectAsStateWithLifecycle()
+    val phoneInfo by viewModel.phoneInfo.collectAsStateWithLifecycle()
 
     var permissionEpoch by remember { mutableIntStateOf(0) }
     var autoRequested by remember { mutableStateOf(false) }
+    var showPhoneInfo by remember { mutableStateOf(false) }
+
+    // System back returns from the in-app Phone Info screen to the dashboard.
+    BackHandler(enabled = showPhoneInfo) { showPhoneInfo = false }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -111,18 +117,29 @@ fun AppRoot() {
                     .statusBarsPadding()
                     .navigationBarsPadding(),
             ) {
-                DashboardScreen(
-                    snapshot = snapshot,
-                    traffic = traffic,
-                    speedTest = speedTest,
-                    meterRunning = meterRunning,
-                    onToggleMeter = viewModel::setSpeedMeterEnabled,
-                    onSelectSim = viewModel::selectSim,
-                    onRefresh = viewModel::refresh,
-                    onSpeedTest = viewModel::runSpeedTest,
-                    onOpenNetworkInfo = { viewModel.openNetworkInfo(context) },
-                    onOpenLocationSettings = { viewModel.openLocationSettings(context) },
-                )
+                if (showPhoneInfo) {
+                    PhoneInfoScreen(
+                        sims = snapshot.sims,
+                        selectedSubId = snapshot.selectedSubId,
+                        info = phoneInfo,
+                        onSelectSim = viewModel::selectSim,
+                        onBack = { showPhoneInfo = false },
+                        onOpenSystemNetworkInfo = { viewModel.openNetworkInfo(context) },
+                    )
+                } else {
+                    DashboardScreen(
+                        snapshot = snapshot,
+                        traffic = traffic,
+                        speedTest = speedTest,
+                        meterRunning = meterRunning,
+                        onToggleMeter = viewModel::setSpeedMeterEnabled,
+                        onSelectSim = viewModel::selectSim,
+                        onRefresh = viewModel::refresh,
+                        onSpeedTest = viewModel::runSpeedTest,
+                        onOpenPhoneInfo = { showPhoneInfo = true },
+                        onOpenLocationSettings = { viewModel.openLocationSettings(context) },
+                    )
+                }
             }
         }
     }

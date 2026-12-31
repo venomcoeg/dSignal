@@ -134,3 +134,39 @@ data class SpeedTestState(
     val uploadMbps: Double? = null,
     val error: String? = null,
 )
+
+/**
+ * Detailed telephony / subscription facts rendered by the in-app
+ * [com.venomcoeg.dsignal.ui.PhoneInfoScreen]. Every field is nullable so the UI can
+ * fall back to "N/A" whenever the OS / carrier / permission blocks the read.
+ */
+data class PhoneInfoData(
+    val operatorName: String? = null,
+    /** MCC+MNC concatenated, e.g. "33010". */
+    val plmn: String? = null,
+    val mcc: String? = null,
+    val mnc: String? = null,
+    /** True = roaming, false = home network, null = unknown / denied. */
+    val isRoaming: Boolean? = null,
+    /** Raw [android.telephony.TelephonyManager] DATA_* state, used for status colouring. */
+    val dataStateCode: Int? = null,
+    /** Localised data service status, e.g. "Terhubung". */
+    val dataState: String? = null,
+    /** Data network technology name, e.g. "LTE (4G)" / "NR (5G)". */
+    val dataNetworkType: String? = null,
+    /** Voice network technology name, e.g. "LTE (VoLTE)" / "GSM". */
+    val voiceNetworkType: String? = null,
+    /** Signal level on the app's 0..5 scale. */
+    val signalLevel: Int? = null,
+    /** Best known reference power in dBm (RSRP / RSCP / RSSI). */
+    val signalDbm: Int? = null,
+    /** Which reference power backs [signalDbm], e.g. "RSRP". */
+    val signalMetric: String? = null,
+    /** MSISDN / line 1 number when the carrier provisions it and permission allows. */
+    val phoneNumber: String? = null,
+    /** Subscription id used for this read. */
+    val selectedSubId: Int? = null,
+    /** Platform default data subscription id. */
+    val defaultDataSubId: Int? = null,
+    val hasPhonePermission: Boolean = false,
+)
