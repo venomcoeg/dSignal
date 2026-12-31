@@ -1,0 +1,168 @@
+package com.venomcoeg.dsignal.ui
+
+import android.app.Application
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.venomcoeg.dsignal.data.SpeedTestRunner
+import com.venomcoeg.dsignal.model.SignalSnapshot
+import com.venomcoeg.dsignal.model.SpeedTestState
+import com.venomcoeg.dsignal.model.TrafficState
+import com.venomcoeg.dsignal.monitor.SignalRepository
+import com.venomcoeg.dsignal.monitor.TrafficMonitor
+import com.venomcoeg.dsignal.service.SpeedMeterState
+import com.venomcoeg.dsignal.service.SpeedMonitorService
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Single-screen MVVM hub: polls the radio repository every 1.2s, mirrors the process wide
+ * traffic monitor, and owns the speed test + speed meter toggle.
+ */
+class DashboardViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val repository = SignalRepository(application)
+    private val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val _snapshot = MutableStateFlow(SignalSnapshot())
+    val snapshot: StateFlow<SignalSnapshot> = _snapshot.asStateFlow()
+
+    val traffic: StateFlow<TrafficState> = TrafficMonitor.state
+    val speedMeterRunning: StateFlow<Boolean> = SpeedMeterState.running
+
+    private val _speedTest = MutableStateFlow(SpeedTestState())
+    val speedTest: StateFlow<SpeedTestState> = _speedTest.asStateFlow()
+
+    private val _selectedSubId = MutableStateFlow(-1)
+
+    init {
+        TrafficMonitor.ensureStarted()
+        _selectedSubId.value = prefs.getInt(KEY_SELECTED_SUB, -1)
+        // Restore the status bar speed meter across app restarts.
+        if (prefs.getBoolean(KEY_SPEED_METER, false)) {
+            SpeedMonitorService.setEnabled(application, true)
+        }
+        viewModelScope.launch {
+            while (isActive) {
+                _snapshot.value = withContext(Dispatchers.IO) {
+                    repository.read(_selectedSubId.value)
+                }
+                delay(POLL_INTERVAL_MS)
+            }
+        }
+    }
+
+    /** Immediate re-read (Refresh BTS button). */
+    fun refresh() {
+        viewModelScope.launch {
+            _snapshot.value = withContext(Dispatchers.IO) {
+                repository.read(_selectedSubId.value)
+            }
+        }
+    }
+
+    /** Dual SIM: switch the subscription used for data / cell reading. */
+    fun selectSim(subId: Int) {
+        _selectedSubId.value = subId
+        prefs.edit().putInt(KEY_SELECTED_SUB, subId).apply()
+        refresh()
+    }
+
+    fun setSpeedMeterEnabled(enabled: Boolean) {
+        SpeedMonitorService.setEnabled(getApplication(), enabled)
+        prefs.edit().putBoolean(KEY_SPEED_METER, enabled).apply()
+    }
+
+    fun isSpeedMeterEnabled(): Boolean = prefs.getBoolean(KEY_SPEED_METER, false)
+
+    fun runSpeedTest() {
+        if (_speedTest.value.running) return
+        viewModelScope.launch {
+            _speedTest.value = SpeedTestState(running = true, progress = 0f)
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    SpeedTestRunner.run { progress ->
+                        _speedTest.update { it.copy(progress = progress) }
+                    }
+                }
+                _speedTest.value = SpeedTestState(
+                    running = false,
+                    progress = 1f,
+                    downloadMbps = result.downloadMbps,
+                    uploadMbps = result.uploadMbps,
+                )
+            } catch (cancellation: CancellationException) {
+                _speedTest.value = SpeedTestState()
+                throw cancellation
+            } catch (error: Exception) {
+                _speedTest.value = SpeedTestState(error = error.message ?: "Speed test gagal")
+            }
+        }
+    }
+
+    /** Opens the hidden RadioInfo screen, falling back to the secret dialer code. */
+    fun openNetworkInfo(context: Context) {
+        val explicit = Intent().apply {
+            setClassName("com.android.phone", "com.android.phone.settings.RadioInfo")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val handled = try {
+            context.startActivity(explicit)
+            true
+        } catch (t: Throwable) {
+            false
+        }
+        if (!handled) {
+            try {
+                val dial = Intent(
+                    Intent.ACTION_DIAL,
+                    Uri.parse("tel:${Uri.encode("*#*#4636#*#*")}")
+                )
+                context.startActivity(dial.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (t: Throwable) {
+                try {
+                    context.startActivity(
+                        Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                } catch (ignored: Throwable) {
+                    // Nothing else we can do without extra permissions.
+                }
+            }
+        }
+    }
+
+    fun openLocationSettings(context: Context) {
+        try {
+            context.startActivity(
+                Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (t: Throwable) {
+            try {
+                context.startActivity(
+                    Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            } catch (ignored: Throwable) {
+                // Ignored: the banner simply stays visible.
+            }
+        }
+    }
+
+    companion object {
+        private const val PREFS_NAME = "dsignal_prefs"
+        private const val KEY_SELECTED_SUB = "selected_sub_id"
+        private const val KEY_SPEED_METER = "speed_meter_enabled"
+        private const val POLL_INTERVAL_MS = 1200L
+    }
+}

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">dSignal</string>
+    <string name="speed_meter_channel">Speed Meter</string>
+    <string name="speed_meter_channel_desc">Persistent download/upload speed meter in the status bar</string>
+</resources>
