@@ -87,7 +87,6 @@ fun Pill(
     modifier: Modifier = Modifier,
     foreground: Color = AccentCyan,
     background: Color = AccentCyan.copy(alpha = 0.12f),
-    fontSize: Float = -1f,
 ) {
     Box(
         modifier = modifier
@@ -98,7 +97,7 @@ fun Pill(
         Text(
             text = text,
             color = foreground,
-            style = if (fontSize >= 0f) MaterialTheme.typography.labelSmall.copy(fontSize = fontSize) else MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             softWrap = false,
