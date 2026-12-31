@@ -380,7 +380,7 @@ private fun WifiInfoCard(wifi: com.venomcoeg.dsignal.model.WifiInfo) {
 
     GlassCard {
         Column(modifier = Modifier.padding(14.dp)) {
-            // ---------- Baris atas: ikon + SSID kiri (ellipsis), badge speed kanan ----------
+            // ---------- Baris atas: ikon + SSID kiri (ellipsis), pill channel kanan ----------
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     imageVector = Icons.Rounded.Wifi,
@@ -398,23 +398,21 @@ private fun WifiInfoCard(wifi: com.venomcoeg.dsignal.model.WifiInfo) {
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                wifi.linkSpeedMbps?.let {
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Pill(
-                        text = "$it Mbps",
-                        foreground = WifiBlue,
-                        background = WifiBlue.copy(alpha = 0.14f),
-                    )
-                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Pill(
+                    text = wifi.channel?.let { "Ch $it" } ?: "Ch --",
+                    foreground = WifiBlue,
+                    background = WifiBlue.copy(alpha = 0.14f),
+                )
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             // ---------- Baris bawah: simetris seperti HeroSignalCard ----------
             Row(verticalAlignment = Alignment.CenterVertically) {
-                // Kiri: badge band di atas 5 bar sinyal (lebar mengikuti bar sinyal)
+                // Kiri: badge band di atas 5 bar sinyal, rata kiri
                 Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                    horizontalAlignment = Alignment.Start,
                 ) {
                     Text(
                         text = wifi.band ?: "--",
@@ -424,7 +422,7 @@ private fun WifiInfoCard(wifi: com.venomcoeg.dsignal.model.WifiInfo) {
                         maxLines = 1,
                         softWrap = false,
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                     SignalBars(
                         level = wifiSignalLevel(wifi.rssi),
                         modifier = Modifier.height(32.dp),
@@ -456,15 +454,12 @@ private fun WifiInfoCard(wifi: com.venomcoeg.dsignal.model.WifiInfo) {
                         background = barColor.copy(alpha = 0.14f),
                     )
                 }
-                // Kanan: channel sejajar posisi band di HeroSignalCard
+                // Kanan: link speed sejajar dengan dBm / pill kualitas
                 Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = wifi.channel?.let { "Ch $it" } ?: "Ch --",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = AccentCyan,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false,
+                    Pill(
+                        text = wifi.linkSpeedMbps?.let { "$it Mbps" } ?: "-- Mbps",
+                        foreground = WifiBlue,
+                        background = WifiBlue.copy(alpha = 0.14f),
                     )
                 }
             }

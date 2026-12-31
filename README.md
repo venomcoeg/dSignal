@@ -3,8 +3,13 @@
 Native Android signal & network dashboard — **Kotlin + Jetpack Compose (Material 3)** with a
 dark cyber-tech theme. Package: `com.venomcoeg.dsignal`. Min SDK 26, target/compile SDK 35.
 
+![dSignal Dashboard](docs/screenshot-dashboard.png)
+
 ## Features
 
+- **Active WiFi detection** — when WiFi is the data transport, the dashboard shows the connected
+  **SSID**, signal strength in **dBm** with quality pill, **band (5 GHz / 2.4 GHz)**, channel
+  (**Ch**), and negotiated **link speed (Mbps)**.
 - **Operator & BTS detection (non-root)** — `TelephonyManager` + `SubscriptionManager`
   (dual SIM selectable): operator name, MCC+MNC, network type (2G / 3G / 4G / 4G+ / 5G) and the
   serving cell from `getAllCellInfo()`: Cell ID (CI / eNB / NCI), TAC / LAC, PCI, EARFCN / NR-ARFCN
@@ -16,11 +21,23 @@ dark cyber-tech theme. Package: `com.venomcoeg.dsignal`. Min SDK 26, target/comp
   (`foregroundServiceType="specialUse"`) samples `TrafficStats` every second, renders the compact
   download speed into a monochrome bitmap used as the notification `smallIcon`, and keeps
   `DL | UL` plus session totals in the persistent notification. Toggle it from the header switch.
-- **Live traffic & quick speed test** — live DL/UL (Mbps and KB/s), session totals (D / U / T)
-  and duration, plus a 5 MB download / 2 MB upload test against the public Cloudflare speed
-  endpoint with progress reporting.
+- **Live traffic & Cloud speed test** — live DL/UL (Mbps and KB/s), session totals (D / U / T)
+  and duration, plus a **Quick Speed Test** (5 MB download / 2 MB upload) against the public
+  Cloudflare speed endpoint with progress reporting and DL/UL results.
+- **Dual SIM** — selectable SIM/subscription chips with active-data indicator and
+  *Seluler Standby (data lewat WiFi)* status when WiFi carries the data connection.
 - **Quick actions** — *Refresh BTS* and *Mode Jaringan*, which opens the hidden
   `com.android.phone.settings.RadioInfo` screen and falls back to `*#*#4636#*#*` in the dialer.
+
+## Changelog
+
+### v1.0.1 (versionCode 2)
+- Refined `WifiInfoCard`: left-aligned band label (`5 GHz` / `2.4 GHz`) above the signal bars,
+  channel pill **Ch** at top-right beside the SSID, link speed (Mbps) aligned bottom-right with
+  dBm/quality, and matching quality pill colors.
+- Aligned `HeroSignalCard` layout: LTE technology badge beside the band, frequency below, and
+  balanced Cell ID / PCI / TAC / eNB tiles.
+- Added dashboard screenshot to README.
 
 ## Build
 
