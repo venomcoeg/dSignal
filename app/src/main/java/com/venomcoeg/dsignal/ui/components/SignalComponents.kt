@@ -32,8 +32,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.Sp
-import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.sp
 import com.venomcoeg.dsignal.model.MetricKind
 import com.venomcoeg.dsignal.model.Quality
 import com.venomcoeg.dsignal.ui.theme.AccentCyan
@@ -88,7 +87,6 @@ fun Pill(
     modifier: Modifier = Modifier,
     foreground: Color = AccentCyan,
     background: Color = AccentCyan.copy(alpha = 0.12f),
-    fontSize: TextUnit.Sp = TextUnit.Sp(12),
 ) {
     Box(
         modifier = modifier
@@ -99,7 +97,6 @@ fun Pill(
         Text(
             text = text,
             color = foreground,
-            fontSize = fontSize,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
