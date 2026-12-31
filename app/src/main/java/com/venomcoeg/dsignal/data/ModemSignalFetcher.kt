@@ -142,6 +142,7 @@ class ModemSignalFetcher(context: Context) {
                 activeIp = ip,
                 hasSavedPassword = true,
                 isLoggingIn = true,
+                loginFailed = false,
                 message = null,
             )
         }
@@ -157,6 +158,7 @@ class ModemSignalFetcher(context: Context) {
                         it.copy(
                             status = ModemConnStatus.LOGGED_IN,
                             isLoggingIn = false,
+                            loginFailed = false,
                             loginEvent = ModemLoginEvent(
                                 id = System.currentTimeMillis(),
                                 success = true,
@@ -174,10 +176,11 @@ class ModemSignalFetcher(context: Context) {
                                 it.status
                             },
                             isLoggingIn = false,
+                            loginFailed = true,
                             loginEvent = ModemLoginEvent(
                                 id = System.currentTimeMillis(),
                                 success = false,
-                                message = "Login gagal. Periksa password admin modem.",
+                                message = "Login gagal. ${it.lastHttpInfo ?: "Periksa password admin modem."}",
                             ),
                         )
                     }
@@ -189,7 +192,7 @@ class ModemSignalFetcher(context: Context) {
     fun clearPassword() {
         prefs.edit().remove(KEY_PASSWORD).apply()
         cookies.clear()
-        _state.update { it.copy(hasSavedPassword = false) }
+        _state.update { it.copy(hasSavedPassword = false, loginFailed = false) }
     }
 
     fun consumeLoginEvent() {
@@ -215,7 +218,11 @@ class ModemSignalFetcher(context: Context) {
         val server = root?.server.orEmpty()
 
         if (html != null && looksLikeZteHtml(html, server)) {
-            applyZteHtmlFallback(ip, html)
+            applyZteHtmlFallback(
+                ip = ip,
+                html = html,
+                debugInfo = "ZTE HTML: OK (HTTP ${root?.code ?: "-"})",
+            )
             _state.update {
                 it.copy(
                     brand = ModemBrand.ZTE,
@@ -254,20 +261,18 @@ class ModemSignalFetcher(context: Context) {
                 status = ModemConnStatus.WIFI_ONLY,
                 activeIp = ip,
                 message = "Tidak ada API modem seluler di gateway ini (Wi-Fi standar).",
+                lastHttpInfo = "Wi-Fi standar (HTTP ${root?.code ?: "-"})",
                 updatedAt = System.currentTimeMillis(),
             )
         }
     }
 
-    /** Returns true when a ZTE JSON payload was parsed and applied. */
+    /** Returns true when a ZTE JSON payload or HTML fallback was parsed and applied. */
     private suspend fun queryZte(ip: String): Boolean {
         val base = baseUrl(ip)
-        val url = "$base/goform/goform_get_cmd_process?isTest=false&multi_data=1" +
-            "&cmd=${ZTE_CMD}&_=${System.currentTimeMillis()}"
+        val url = "$base/goform/goform_get_cmd_process?isTest=false&cmd=$ZTE_CMD&multi_data=1"
         var response = httpRequest("GET", url, null)
-        var body = response?.body
-
-        var map = body?.let { parseZteCommands(it) }
+        var map = response?.body?.let { parseZteCommands(it) }
 
         // Expired / missing session with a stored password -> one auto re-login retry.
         if ((map == null || map.none { it.value.isNotBlank() }) && hasSavedPassword()) {
@@ -276,17 +281,21 @@ class ModemSignalFetcher(context: Context) {
                 val relogged = runCatching { loginZte(ip, password) }.getOrDefault(false)
                 if (relogged) {
                     response = httpRequest("GET", url, null)
-                    body = response?.body
-                    map = body?.let { parseZteCommands(it) }
+                    map = response?.body?.let { parseZteCommands(it) }
                 }
             }
         }
 
         if (map == null || map.isEmpty()) {
-            // Even without JSON, try the HTML shell for the headline signal/operator.
-            val html = httpRequest("GET", "${baseUrl(ip)}/index.html", null)?.body
+            // JSON empty / error -> read the front page (works even in guest mode).
+            val htmlResponse = httpRequest("GET", "$base/index.html", null)
+            val html = htmlResponse?.body
             if (html != null && looksLikeZteHtml(html, response?.server.orEmpty())) {
-                applyZteHtmlFallback(ip, html)
+                applyZteHtmlFallback(
+                    ip = ip,
+                    html = html,
+                    debugInfo = "JSON: kosong (HTTP ${response?.code ?: "-"}), fallback HTML (HTTP ${htmlResponse.code})",
+                )
                 _state.update {
                     it.copy(
                         brand = ModemBrand.ZTE,
@@ -301,14 +310,25 @@ class ModemSignalFetcher(context: Context) {
                 }
                 return true
             }
+            _state.update {
+                it.copy(lastHttpInfo = "JSON: kosong / HTTP ${response?.code ?: "-"} · cek login modem")
+            }
             return false
         }
 
-        applyZteMap(ip, map)
+        applyZteMap(
+            ip = ip,
+            m = map,
+            debugInfo = "JSON: OK (HTTP ${response?.code ?: 200}, ${map.size} field)",
+        )
         return true
     }
 
-    private fun applyZteMap(ip: String, m: Map<String, String>) {
+    private fun applyZteMap(
+        ip: String,
+        m: Map<String, String>,
+        debugInfo: String? = null,
+    ) {
         fun num(key: String): Float? = m[key]?.trim()
             ?.takeIf { it.isNotBlank() && it != "null" && it != "-" }
             ?.toFloatOrNull()
@@ -328,6 +348,7 @@ class ModemSignalFetcher(context: Context) {
                 activeIp = ip,
                 status = if (loggedIn) ModemConnStatus.LOGGED_IN else ModemConnStatus.GUEST,
                 message = null,
+                lastHttpInfo = debugInfo ?: it.lastHttpInfo,
                 updatedAt = System.currentTimeMillis(),
                 signalBar = m["signalbar"]?.toIntOrNull() ?: it.signalBar,
                 networkType = m["network_type"]?.takeIf { v -> v.isNotBlank() && v != "null" }
@@ -357,7 +378,11 @@ class ModemSignalFetcher(context: Context) {
         }
     }
 
-    private fun applyZteHtmlFallback(ip: String, html: String) {
+    private fun applyZteHtmlFallback(
+        ip: String,
+        html: String,
+        debugInfo: String? = null,
+    ) {
         val dbm = Regex("""Signal\s*strength[^-\d]{0,20}(-?\d{1,3})\s*dBm""", RegexOption.IGNORE_CASE)
             .find(html)?.groupValues?.getOrNull(1)?.toIntOrNull()
             ?: Regex("""(-?\d{2,3})\s*dBm""").find(html)?.groupValues?.getOrNull(1)?.toIntOrNull()
@@ -371,12 +396,34 @@ class ModemSignalFetcher(context: Context) {
                 RegexOption.IGNORE_CASE,
             ).find(html)?.groupValues?.getOrNull(1)?.trim()
 
-        _state.update {
-            it.copy(
-                activeIp = ip,
-                signalDbm = dbm ?: it.signalDbm,
-                operator = operator ?: it.operator,
+        // Many MC8501 builds embed the same cmd values in index.html's JS payload.
+        val extracted = HashMap<String, String>()
+        ZTE_KEYS.forEach { key ->
+            val pattern = Regex(
+                """["']?$key["']?\s*[:=]\s*["']([^"']*)["']""",
+                RegexOption.IGNORE_CASE,
             )
+            pattern.find(html)?.groupValues?.getOrNull(1)?.trim()
+                ?.takeIf { it.isNotBlank() && it != "null" }?.let { extracted[key] = it }
+        }
+        if (dbm != null && listOf("rssi", "rsrp", "lte_rsrp", "nr_rsrp").none { extracted.containsKey(it) }) {
+            extracted["rssi"] = dbm.toString()
+        }
+        if (operator != null && extracted["network_provider"] == null) {
+            extracted["network_provider"] = operator
+        }
+
+        if (extracted.isNotEmpty()) {
+            applyZteMap(ip, extracted, debugInfo)
+        } else {
+            _state.update {
+                it.copy(
+                    activeIp = ip,
+                    signalDbm = dbm ?: it.signalDbm,
+                    operator = operator ?: it.operator,
+                    lastHttpInfo = debugInfo ?: it.lastHttpInfo,
+                )
+            }
         }
     }
 
@@ -408,6 +455,7 @@ class ModemSignalFetcher(context: Context) {
                 networkType = netType ?: it.networkType,
                 operator = provider ?: it.operator,
                 message = "Huawei / Orbit terdeteksi — pembacaan BTS lanjutan belum didukung adapter ini.",
+                lastHttpInfo = "Huawei API (HTTP ${result.code})",
                 updatedAt = System.currentTimeMillis(),
             )
         }
@@ -426,18 +474,30 @@ class ModemSignalFetcher(context: Context) {
             method = "POST",
             urlStr = "${baseUrl(ip)}/goform/goform_set_cmd_process",
             formBody = form,
-        ) ?: return false
+        ) ?: run {
+            _state.update { it.copy(lastHttpInfo = "Auth: gateway tidak merespons (POST LOGIN)") }
+            return false
+        }
 
         val body = result.body.orEmpty()
-        // Typical ZTE firmware answers {"result":"0"} / "success" on a good login.
+        // On MC8501 / MyRepublic Air a good login answers {"result":"0"}.
         val code = Regex(""""result"\s*:\s*"?([^",}]+)"?""").find(body)
             ?.groupValues?.getOrNull(1)?.trim()
-        val accepted = code == null || code == "0" || code.equals("success", true) ||
-            code.equals("OK", true)
-        // A login page / explicit error code means the credentials were rejected.
-        val rejected = code != null && code !in setOf("0", "success", "OK") &&
-            code.toIntOrNull()?.let { it > 0 } == true
-        return accepted && !rejected
+        val success = code == "0" || code.equals("success", true)
+        _state.update {
+            it.copy(
+                lastHttpInfo = if (success) {
+                    "Auth: login sukses (HTTP ${result.code}, result=0)"
+                } else {
+                    when {
+                        code != null -> "Auth: kode $code (perlu AD/SHA256?)"
+                        result.code !in 200..299 -> "Auth: HTTP ${result.code}"
+                        else -> "Auth: respons bukan JSON (perlu AD/SHA256?)"
+                    }
+                },
+            )
+        }
+        return success
     }
 
     // ------------------------------------------------------------------ HTTP core
@@ -445,6 +505,7 @@ class ModemSignalFetcher(context: Context) {
     private data class HttpResult(val code: Int, val body: String?, val server: String)
 
     private fun httpRequest(method: String, urlStr: String, formBody: String?): HttpResult? {
+        val origin = originOf(urlStr)
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
@@ -453,7 +514,14 @@ class ModemSignalFetcher(context: Context) {
                 requestMethod = method
                 instanceFollowRedirects = false
                 setRequestProperty("Accept", "application/json, text/html, application/xml, */*")
-                setRequestProperty("User-Agent", "dSignal-Android/1.0")
+                setRequestProperty(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android; dSignal) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
+                )
+                // ZTE CPE firmware requires these on goform GET and POST calls.
+                setRequestProperty("Referer", "$origin/index.html")
+                setRequestProperty("Origin", origin)
+                setRequestProperty("X-Requested-With", "XMLHttpRequest")
                 if (method == "POST") {
                     doOutput = true
                     setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
@@ -476,15 +544,30 @@ class ModemSignalFetcher(context: Context) {
         }
     }
 
+    /** Derives the local gateway origin (http://<ip>) from any request URL. */
+    private fun originOf(urlStr: String): String {
+        val scheme = urlStr.indexOf("://")
+        val authority = if (scheme >= 0) {
+            val rest = urlStr.substring(scheme + 3)
+            rest.substringBefore('/')
+        } else {
+            urlStr.substringBefore('/')
+        }
+        return "http://$authority"
+    }
+
     private fun captureCookies(conn: HttpURLConnection) {
         try {
             conn.headerFields?.forEach { (key, values) ->
                 if (key != null && key.equals("Set-Cookie", ignoreCase = true)) {
-                    values.forEach { raw ->
-                        val pair = raw.substringBefore(';').trim()
-                        val idx = pair.indexOf('=')
-                        if (idx > 0) {
-                            cookies[pair.substring(0, idx)] = pair.substring(idx + 1)
+                    values.forEach { combined ->
+                        // HttpURLConnection can merge multiple Set-Cookie lines with commas.
+                        combined.split(Regex(",(?=\\s*[A-Za-z0-9_.-]+=)")).forEach { raw ->
+                            val pair = raw.substringBefore(';').trim()
+                            val idx = pair.indexOf('=')
+                            if (idx > 0) {
+                                cookies[pair.substring(0, idx)] = pair.substring(idx + 1)
+                            }
                         }
                     }
                 }
@@ -613,11 +696,12 @@ class ModemSignalFetcher(context: Context) {
         private const val READ_TIMEOUT_MS = 2500
         private const val AUTO_REFRESH_MS = 6000L
 
-        private val ZTE_CMD = listOf(
+        private val ZTE_KEYS = listOf(
             "signalbar", "network_type", "rssi", "rsrp", "rsrq", "sinr",
             "lte_rsrp", "nr_rsrp", "cell_id", "lte_cell_id", "nr_cell_id",
             "lte_pci", "nr_pci", "enodeb_id", "lte_band", "nr_band",
             "earfcn", "arfcn", "tac", "network_provider",
-        ).joinToString(",")
+        )
+        private val ZTE_CMD = ZTE_KEYS.joinToString(",")
     }
 }

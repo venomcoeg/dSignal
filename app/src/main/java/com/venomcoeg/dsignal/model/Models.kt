@@ -205,7 +205,11 @@ data class ModemState(
     val isLoggingIn: Boolean = false,
     val loginEvent: ModemLoginEvent? = null,
     val hasSavedPassword: Boolean = false,
+    /** True after a rejected local modem login (drives the "Gagal" button state). */
+    val loginFailed: Boolean = false,
     val message: String? = null,
+    /** Last modem HTTP / auth status for the compact debug line. */
+    val lastHttpInfo: String? = null,
     val updatedAt: Long = 0L,
 
     // ---- Radio / BTS facts (modem -> tower) ----

@@ -1,5 +1,6 @@
 package com.venomcoeg.dsignal.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +18,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Visibility
@@ -44,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -96,13 +100,14 @@ fun ModemTab(
     onConsumeLoginEvent: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // Empty on first launch: only a user-saved / manually detected IP pre-fills
+    // the field; 192.168.0.1 is shown purely as an auto-hiding placeholder.
     var ipDraft by remember {
-        mutableStateOf(modem.savedIp ?: modem.gatewayIp ?: "")
+        mutableStateOf(modem.savedIp ?: "")
     }
-    LaunchedEffect(modem.gatewayIp) {
-        if (ipDraft.isBlank() && !modem.gatewayIp.isNullOrBlank()) {
-            ipDraft = modem.gatewayIp
-        }
+    LaunchedEffect(modem.savedIp) {
+        val saved = modem.savedIp
+        if (!saved.isNullOrBlank()) ipDraft = saved
     }
 
     var showLogin by remember { mutableStateOf(false) }
@@ -123,15 +128,11 @@ fun ModemTab(
 
     Box(modifier = modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            ModemIpCard(
+            ModemControlCard(
                 ip = ipDraft,
                 onIpChange = { ipDraft = it },
                 modem = modem,
                 onDetect = { onDetect(ipDraft) },
-            )
-
-            ModemStatusLoginRow(
-                modem = modem,
                 onLoginClick = { showLogin = true },
             )
 
@@ -151,6 +152,7 @@ fun ModemTab(
                 gatewayIp = ipDraft.ifBlank { modem.activeIp ?: modem.gatewayIp ?: "192.168.0.1" },
                 isLoading = modem.isLoggingIn,
                 error = loginError,
+                debugInfo = modem.lastHttpInfo,
                 onDismiss = {
                     showLogin = false
                     loginError = null
@@ -165,39 +167,75 @@ fun ModemTab(
     }
 }
 
-// ---------------------------------------------------------------- IP + detect
+// ---------------------------------------------------------------- control card
 
 @Composable
-private fun ModemIpCard(
+private fun ModemControlCard(
     ip: String,
     onIpChange: (String) -> Unit,
     modem: ModemState,
     onDetect: () -> Unit,
+    onLoginClick: () -> Unit,
 ) {
+    var isFocused by remember { mutableStateOf(false) }
+    val loggedIn = modem.status == ModemConnStatus.LOGGED_IN
+    val loginFailed = modem.loginFailed && !loggedIn
+    val loginBorder = when {
+        loggedIn -> SignalGreen
+        loginFailed -> BadRed
+        else -> AccentCyan.copy(alpha = 0.55f)
+    }
+    val loginContainer = when {
+        loggedIn -> SignalGreen.copy(alpha = 0.16f)
+        loginFailed -> BadRed.copy(alpha = 0.16f)
+        else -> Color.Transparent
+    }
+    val loginContent = when {
+        loggedIn -> SignalGreen
+        loginFailed -> BadRed
+        else -> TextPrimary
+    }
+
     GlassCard {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            // Left: IP input + detection badge row
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Input IP Modem",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AccentCyan.copy(alpha = 0.7f),
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 OutlinedTextField(
                     value = ip,
                     onValueChange = onIpChange,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { isFocused = it.isFocused },
                     singleLine = true,
-                    label = {
-                        Text(
-                            text = "Input IP Modem",
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    },
-                    placeholder = {
-                        Text(
-                            text = "192.168.0.1",
-                            maxLines = 1,
-                            softWrap = false,
-                        )
+                    // Example IP disappears the moment the field is tapped.
+                    placeholder = if (!isFocused && ip.isEmpty()) {
+                        {
+                            Text(
+                                text = "192.168.0.1",
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    } else {
+                        null
                     },
                     leadingIcon = {
                         Icon(
@@ -210,11 +248,9 @@ private fun ModemIpCard(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     shape = RoundedCornerShape(12.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        // Neon cyan accent: full glow on focus, soft alpha when idle.
+                        // Neon cyan: decisive on focus, soft alpha glow when idle.
                         focusedBorderColor = AccentCyan,
                         unfocusedBorderColor = AccentCyan.copy(alpha = 0.35f),
-                        focusedLabelColor = AccentCyan,
-                        unfocusedLabelColor = AccentCyan.copy(alpha = 0.6f),
                         focusedPlaceholderColor = TextSecondary,
                         unfocusedPlaceholderColor = TextSecondary.copy(alpha = 0.7f),
                         cursorColor = AccentCyan,
@@ -222,12 +258,27 @@ private fun ModemIpCard(
                         unfocusedContainerColor = AccentCyan.copy(alpha = 0.035f),
                     ),
                 )
-                Spacer(modifier = Modifier.width(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ModemBrandBadge(brand = modem.brand)
+                }
+            }
+
+            // Right: two stacked buttons, identical width & height
+            Column(
+                modifier = Modifier.width(124.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Button(
                     onClick = onDetect,
                     enabled = !modem.isDetecting,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
                     shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = AccentCyan,
                         contentColor = OnAccentDark,
@@ -237,7 +288,7 @@ private fun ModemIpCard(
                 ) {
                     if (modem.isDetecting) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(16.dp),
                             color = OnAccentDark,
                             strokeWidth = 2.dp,
                         )
@@ -245,33 +296,72 @@ private fun ModemIpCard(
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
                             contentDescription = null,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = if (modem.isDetecting) "..." else "Deteksi",
                         style = MaterialTheme.typography.labelLarge,
+                        fontSize = 12.sp,
                         maxLines = 1,
                         softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-            }
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                ModemBrandBadge(brand = modem.brand)
-                val active = modem.activeIp ?: modem.gatewayIp
-                if (!active.isNullOrBlank()) {
+                OutlinedButton(
+                    onClick = onLoginClick,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(width = 1.dp, color = loginBorder),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = loginContainer,
+                        contentColor = loginContent,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                ) {
+                    when {
+                        modem.isLoggingIn -> CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            color = AccentCyan,
+                            strokeWidth = 2.dp,
+                        )
+                        loggedIn -> Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            tint = SignalGreen,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        loginFailed -> Icon(
+                            imageVector = Icons.Outlined.ErrorOutline,
+                            contentDescription = null,
+                            tint = BadRed,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        else -> Icon(
+                            imageVector = Icons.Rounded.VpnKey,
+                            contentDescription = null,
+                            tint = AccentCyan,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = active,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary,
+                        text = when {
+                            modem.isLoggingIn -> "Proses..."
+                            loggedIn -> "Sukses"
+                            loginFailed -> "Gagal"
+                            else -> "Login"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        fontSize = 12.sp,
+                        color = loginContent,
                         maxLines = 1,
                         softWrap = false,
-                        modifier = Modifier.weight(1f),
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -302,66 +392,6 @@ private fun ModemBrandBadge(brand: ModemBrand) {
             foreground = TextSecondary,
             background = TrackDark,
         )
-    }
-}
-
-// ---------------------------------------------------------------- status/login
-
-@Composable
-private fun ModemStatusLoginRow(modem: ModemState, onLoginClick: () -> Unit) {
-    val (statusText, statusColor) = when (modem.status) {
-        ModemConnStatus.LOGGED_IN -> "Terhubung (Login)" to SignalGreen
-        ModemConnStatus.GUEST -> "Mode Tamu" to WarnAmber
-        ModemConnStatus.WIFI_ONLY -> "Wi-Fi Standar" to WifiBlue
-        ModemConnStatus.DETECTING -> "Mendeteksi…" to AccentCyan
-        ModemConnStatus.ERROR -> "Error" to BadRed
-        ModemConnStatus.IDLE -> "Belum terhubung" to TextSecondary
-    }
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(999.dp))
-                .background(statusColor.copy(alpha = 0.14f))
-                .border(1.dp, statusColor.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-        ) {
-            Text(
-                text = statusText,
-                color = statusColor,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                softWrap = false,
-            )
-        }
-
-        OutlinedButton(
-            onClick = onLoginClick,
-            shape = RoundedCornerShape(14.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, BorderDark),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.VpnKey,
-                contentDescription = null,
-                tint = AccentCyan,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = "Login Modem",
-                color = TextPrimary,
-                style = MaterialTheme.typography.labelMedium,
-                maxLines = 1,
-                softWrap = false,
-            )
-        }
     }
 }
 
@@ -619,6 +649,7 @@ private fun ModemLoginDialog(
     gatewayIp: String,
     isLoading: Boolean,
     error: String?,
+    debugInfo: String? = null,
     onDismiss: () -> Unit,
     onSubmit: (String) -> Unit,
     onClear: () -> Unit,
@@ -693,6 +724,19 @@ private fun ModemLoginDialog(
                     text = error,
                     style = MaterialTheme.typography.bodySmall,
                     color = BadRed,
+                    maxLines = 2,
+                )
+            }
+
+            // Compact temporary debug line for ZTE MC8501 firmware tracing.
+            if (!debugInfo.isNullOrBlank()) {
+                Text(
+                    text = debugInfo,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AccentCyan.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
 

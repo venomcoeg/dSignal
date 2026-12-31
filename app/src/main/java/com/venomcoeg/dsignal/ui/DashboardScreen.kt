@@ -51,6 +51,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.venomcoeg.dsignal.model.MetricKind
+import com.venomcoeg.dsignal.model.ModemBrand
+import com.venomcoeg.dsignal.model.ModemState
 import com.venomcoeg.dsignal.model.Quality
 import com.venomcoeg.dsignal.model.SignalSnapshot
 import com.venomcoeg.dsignal.model.SpeedTestState
@@ -72,6 +74,7 @@ import com.venomcoeg.dsignal.ui.theme.SignalGreen
 import com.venomcoeg.dsignal.ui.theme.TextPrimary
 import com.venomcoeg.dsignal.ui.theme.TextSecondary
 import com.venomcoeg.dsignal.ui.theme.TrackDark
+import com.venomcoeg.dsignal.ui.theme.WarnAmber
 import com.venomcoeg.dsignal.ui.theme.WifiBlue
 import com.venomcoeg.dsignal.core.formatBytes
 import com.venomcoeg.dsignal.core.formatDuration
@@ -86,7 +89,7 @@ fun DashboardScreen(
     traffic: TrafficState,
     speedTest: SpeedTestState,
     meterRunning: Boolean,
-    modem: com.venomcoeg.dsignal.model.ModemState,
+    modem: ModemState,
     onToggleMeter: (Boolean) -> Unit,
     onSelectSim: (Int) -> Unit,
     onRefresh: () -> Unit,
@@ -111,6 +114,8 @@ fun DashboardScreen(
     ) {
         HeaderSection(
             snapshot = snapshot,
+            modem = modem,
+            selectedTab = selectedTab,
             meterRunning = meterRunning,
             onToggleMeter = onToggleMeter,
         )
@@ -346,39 +351,77 @@ private fun CellularSimChip(
 @Composable
 private fun HeaderSection(
     snapshot: SignalSnapshot,
+    modem: ModemState,
+    selectedTab: Int,
     meterRunning: Boolean,
     onToggleMeter: (Boolean) -> Unit,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(
-            imageVector = Icons.Rounded.CellTower,
-            contentDescription = null,
-            tint = AccentCyan,
-            modifier = Modifier.size(30.dp),
-        )
-        Spacer(modifier = Modifier.width(10.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = snapshot.operatorName,
-                style = MaterialTheme.typography.titleLarge,
-                color = TextPrimary,
-                maxLines = 1,
+        if (selectedTab == 0) {
+            // Tab Modem: operator / modem name, brand badge and active gateway IP.
+            Icon(
+                imageVector = Icons.Rounded.Wifi,
+                contentDescription = null,
+                tint = AccentCyan,
+                modifier = Modifier.size(30.dp),
             )
-            Spacer(modifier = Modifier.height(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                NetworkBadge(networkType = snapshot.networkType)
-                if (snapshot.wifi != null) {
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = modemHeaderTitle(modem),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ModemHeaderBrandBadge(brand = modem.brand)
+                    val ip = modem.activeIp
+                    if (!ip.isNullOrBlank()) {
+                        Pill(
+                            text = ip,
+                            foreground = TextSecondary,
+                            background = TrackDark,
+                        )
+                    }
+                }
+            }
+        } else {
+            // Tab Seluler: active SIM operator, network badge and PLMN.
+            Icon(
+                imageVector = Icons.Rounded.CellTower,
+                contentDescription = null,
+                tint = AccentCyan,
+                modifier = Modifier.size(30.dp),
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = snapshot.operatorName,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    NetworkBadge(networkType = snapshot.networkType)
+                    if (snapshot.wifi != null) {
+                        Pill(
+                            text = "WiFi",
+                            foreground = WifiBlue,
+                            background = WifiBlue.copy(alpha = 0.14f),
+                        )
+                    }
                     Pill(
-                        text = "WiFi",
-                        foreground = WifiBlue,
-                        background = WifiBlue.copy(alpha = 0.14f),
+                        text = snapshot.plmn,
+                        foreground = TextSecondary,
+                        background = TrackDark,
                     )
                 }
-                Pill(
-                    text = snapshot.plmn,
-                    foreground = TextSecondary,
-                    background = TrackDark,
-                )
             }
         }
         Column(horizontalAlignment = Alignment.End) {
@@ -403,6 +446,42 @@ private fun HeaderSection(
         }
     }
 
+}
+
+private fun modemHeaderTitle(modem: ModemState): String {
+    val operator = modem.operator?.trim()?.takeIf { it.isNotBlank() && it != "-" }
+    if (!operator.isNullOrBlank()) return operator
+    return when (modem.brand) {
+        ModemBrand.HUAWEI -> "Modem Huawei"
+        ModemBrand.WIFI_ONLY -> "Wi-Fi Standar"
+        else -> "Modem ZTE"
+    }
+}
+
+@Composable
+private fun ModemHeaderBrandBadge(brand: ModemBrand) {
+    when (brand) {
+        ModemBrand.ZTE -> Pill(
+            text = "ZTE",
+            foreground = AccentCyan,
+            background = AccentCyan.copy(alpha = 0.14f),
+        )
+        ModemBrand.HUAWEI -> Pill(
+            text = "Huawei",
+            foreground = WarnAmber,
+            background = WarnAmber.copy(alpha = 0.14f),
+        )
+        ModemBrand.WIFI_ONLY -> Pill(
+            text = "Wi-Fi",
+            foreground = WifiBlue,
+            background = WifiBlue.copy(alpha = 0.14f),
+        )
+        ModemBrand.UNKNOWN -> Pill(
+            text = "ZTE",
+            foreground = TextSecondary,
+            background = TrackDark,
+        )
+    }
 }
 
 @Composable
