@@ -87,6 +87,7 @@ fun Pill(
     modifier: Modifier = Modifier,
     foreground: Color = AccentCyan,
     background: Color = AccentCyan.copy(alpha = 0.12f),
+    fontSize: TextUnit.Sp = TextUnit.Sp(12),
 ) {
     Box(
         modifier = modifier
@@ -97,6 +98,7 @@ fun Pill(
         Text(
             text = text,
             color = foreground,
+            fontSize = fontSize,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
