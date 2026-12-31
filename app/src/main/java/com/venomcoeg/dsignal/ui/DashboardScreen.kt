@@ -207,14 +207,11 @@ private fun HeaderSection(
                                 Modifier
                             }
                         )
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                        .weight(1f),
                 ) {
                     Text(
-                        text = if (sim.standby) {
-                            "SIM ${sim.slotIndex + 1} · ${sim.name} (Seluler Standby)"
-                        } else {
-                            "SIM ${sim.slotIndex + 1} · ${sim.name}"
-                        },
+                        text = "SIM ${sim.slotIndex + 1} · ${sim.name}",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (selected) AccentCyan else TextSecondary,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
@@ -222,6 +219,18 @@ private fun HeaderSection(
                     )
                 }
             }
+        }
+    }
+
+    // Keterangan "Seluler Standby" hanya ditampilkan saat WiFi aktif, di samping chip SIM.
+    if (snapshot.wifi != null && snapshot.sims.isNotEmpty()) {
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.End) {
+            Pill(
+                text = "Seluler Standby (data lewat WiFi)",
+                foreground = WifiBlue,
+                background = WifiBlue.copy(alpha = 0.14f),
+            )
         }
     }
 }
@@ -302,12 +311,16 @@ private fun HeroCard(snapshot: SignalSnapshot) {
                         style = MaterialTheme.typography.titleMedium,
                         color = AccentCyan,
                         fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                     Spacer(modifier = Modifier.height(3.dp))
                     Text(
                         text = cell?.frequency ?: "Frekuensi --",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }
@@ -319,7 +332,10 @@ private fun HeroCard(snapshot: SignalSnapshot) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 InfoTile(label = "Cell ID", value = cell?.cellId)
                 InfoTile(label = "PCI", value = cell?.pci)
-                InfoTile(label = "TAC/LAC", value = cell?.tac)
+                InfoTile(
+                    label = if (snapshot.networkType == "LTE" || snapshot.networkType == "4G" || snapshot.networkType == "4G+") "TAC" else "TAC/LAC",
+                    value = cell?.tac,
+                )
                 InfoTile(label = "eNB", value = cell?.enb)
             }
 
@@ -358,40 +374,37 @@ private fun WifiInfoCard(wifi: com.venomcoeg.dsignal.model.WifiInfo) {
     val barColor = qualityColor(rssiQuality)
 
     GlassCard {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            // ---------- Baris atas: ikon + SSID + badges kiri, dBm besar kanan ----------
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     imageVector = Icons.Rounded.Wifi,
                     contentDescription = null,
                     tint = WifiBlue,
-                    modifier = Modifier.size(30.dp),
+                    modifier = Modifier.size(26.dp),
                 )
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = wifi.ssid ?: "<unknown ssid>",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Pill(
-                            text = wifi.band ?: "--",
-                            foreground = WifiBlue,
-                            background = WifiBlue.copy(alpha = 0.14f),
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = wifi.ssid ?: "<unknown ssid>",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
                         )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        wifi.band?.let {
+                            Pill(
+                                text = it,
+                                foreground = WifiBlue,
+                                background = WifiBlue.copy(alpha = 0.14f),
+                            )
+                        }
                         wifi.channel?.let {
                             Pill(
                                 text = "Ch $it",
-                                foreground = TextSecondary,
-                                background = TrackDark,
-                            )
-                        }
-                        wifi.linkSpeedMbps?.let {
-                            Pill(
-                                text = "$it Mbps",
                                 foreground = TextSecondary,
                                 background = TrackDark,
                             )
@@ -401,7 +414,7 @@ private fun WifiInfoCard(wifi: com.venomcoeg.dsignal.model.WifiInfo) {
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
                         text = wifi.rssi?.toString() ?: "--",
-                        style = MaterialTheme.typography.headlineMedium,
+                        style = MaterialTheme.typography.headlineLarge,
                         color = if (wifi.rssi == null) TextSecondary else TextPrimary,
                         fontWeight = FontWeight.Bold,
                     )
@@ -414,11 +427,30 @@ private fun WifiInfoCard(wifi: com.venomcoeg.dsignal.model.WifiInfo) {
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
-            HorizontalDivider(color = BorderDark)
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
-            SignalBars(level = wifiSignalLevel(wifi.rssi), barColor = barColor)
+            // ---------- Baris bawah: signal bars kiri, link speed kanan ----------
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SignalBars(
+                    level = wifiSignalLevel(wifi.rssi),
+                    modifier = Modifier
+                        .weight(0.5f)
+                        .height(36.dp),
+                    barColor = barColor,
+                )
+                Spacer(modifier = Modifier.width(16.dp))
+                Column(modifier = Modifier.weight(0.5f)) {
+                    wifi.linkSpeedMbps?.let {
+                        Row(horizontalArrangement = Arrangement.End) {
+                            Pill(
+                                text = "Link Speed $it Mbps",
+                                foreground = WifiBlue,
+                                background = WifiBlue.copy(alpha = 0.14f),
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
