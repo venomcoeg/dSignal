@@ -375,7 +375,7 @@ private fun WifiInfoCard(wifi: com.venomcoeg.dsignal.model.WifiInfo) {
 
     GlassCard {
         Column(modifier = Modifier.padding(14.dp)) {
-            // ---------- Baris atas: ikon + SSID + badges kiri, dBm besar kanan ----------
+            // ---------- Baris atas: ikon + SSID (tanpa badge band) kiri, dBm besar kanan ----------
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     imageVector = Icons.Rounded.Wifi,
@@ -394,21 +394,6 @@ private fun WifiInfoCard(wifi: com.venomcoeg.dsignal.model.WifiInfo) {
                             maxLines = 1,
                             softWrap = false,
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        wifi.band?.let {
-                            Pill(
-                                text = it,
-                                foreground = WifiBlue,
-                                background = WifiBlue.copy(alpha = 0.14f),
-                            )
-                        }
-                        wifi.channel?.let {
-                            Pill(
-                                text = "Ch $it",
-                                foreground = TextSecondary,
-                                background = TrackDark,
-                            )
-                        }
                     }
                 }
                 Column(horizontalAlignment = Alignment.End) {
@@ -427,27 +412,41 @@ private fun WifiInfoCard(wifi: com.venomcoeg.dsignal.model.WifiInfo) {
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            // Spacer di bawah baris SSID sesuai desain
+            Spacer(modifier = Modifier.height(10.dp))
 
-            // ---------- Baris bawah: signal bars kiri, link speed kanan ----------
+            // ---------- Baris bawah: signal bars kiri, badges tengah, link speed kanan ----------
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SignalBars(
                     level = wifiSignalLevel(wifi.rssi),
                     modifier = Modifier
                         .weight(0.5f)
-                        .height(36.dp),
+                        .height(32.dp),
                     barColor = barColor,
                 )
-                Spacer(modifier = Modifier.width(16.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                // Badges kiri: 5 GHz dan Ch 124 jika muat
+                Pill(
+                    text = "5 GHz",
+                    foreground = WifiBlue,
+                    background = WifiBlue.copy(alpha = 0.14f),
+                )
+                wifi.channel?.let {
+                    Pill(
+                        text = "Ch $it",
+                        foreground = TextSecondary,
+                        background = TrackDark,
+                    )
+                }
+                // Link speed di kanan
                 Column(modifier = Modifier.weight(0.5f)) {
                     wifi.linkSpeedMbps?.let {
-                        Row(horizontalArrangement = Arrangement.End) {
-                            Pill(
-                                text = "Link Speed $it Mbps",
-                                foreground = WifiBlue,
-                                background = WifiBlue.copy(alpha = 0.14f),
-                            )
-                        }
+                        Pill(
+                            text = "Link Speed $it Mbps",
+                            foreground = WifiBlue,
+                            background = WifiBlue.copy(alpha = 0.14f),
+                            fontSize = 10f,
+                        )
                     }
                 }
             }
@@ -680,10 +679,11 @@ private fun TotalChip(label: String, value: String, modifier: Modifier = Modifie
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = value,
-            style = MaterialTheme.typography.labelMedium,
-            color = TextPrimary,
+            fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
+            color = TextPrimary,
             maxLines = 1,
+            softWrap = false,
         )
     }
 }

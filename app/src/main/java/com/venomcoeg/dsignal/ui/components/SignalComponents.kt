@@ -87,6 +87,7 @@ fun Pill(
     modifier: Modifier = Modifier,
     foreground: Color = AccentCyan,
     background: Color = AccentCyan.copy(alpha = 0.12f),
+    fontSize: Float = -1f,
 ) {
     Box(
         modifier = modifier
@@ -97,7 +98,7 @@ fun Pill(
         Text(
             text = text,
             color = foreground,
-            style = MaterialTheme.typography.labelSmall,
+            style = if (fontSize >= 0f) MaterialTheme.typography.labelSmall.copy(fontSize = fontSize) else MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             softWrap = false,
@@ -189,7 +190,7 @@ fun MetricCard(
     val color = qualityColor(quality)
 
     GlassCard(modifier = modifier) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(modifier = Modifier.padding(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = labelOverride ?: kind.label,
@@ -208,9 +209,9 @@ fun MetricCard(
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(
                     text = formatMetricValue(kind, value),
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = if (value == null) TextSecondary else TextPrimary,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
+                    color = if (value == null) TextSecondary else TextPrimary,
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
