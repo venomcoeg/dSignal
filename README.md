@@ -1,4 +1,4 @@
-<img src="dSignal-logo.png" alt="dSignal icon" width="96" align="right" />
+<img src="dSignal-logo.png" alt="dSignal gradient logo" width="96" align="right" />
 
 # dSignal
 

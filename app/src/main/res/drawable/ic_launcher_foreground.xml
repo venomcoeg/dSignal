@@ -5,18 +5,25 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Monochrome mask of the new minimalist d mark (ring + stem + accent dot). -->
+    <!-- Monochrome silhouette of the gradient "d" + 6 signal waves.
+         Kept inside the 72dp safe zone (16.7% padding on each side). -->
     <path
         android:fillColor="#FFFFFFFF"
         android:fillType="evenOdd"
-        android:pathData="M52.71,47.92 A17.5,17.5 0 1 1 52.71,82.92 A17.5,17.5 0 1 1 52.71,47.92 Z M52.71,53.76 A11.66,11.66 0 1 1 52.71,77.08 A11.66,11.66 0 1 1 52.71,53.76 Z" />
+        android:pathData="M42.5,60.5 A13.5,13.5 0 1 1 42.5,87.5 A13.5,13.5 0 1 1 42.5,60.5 Z M42.5,66 A8,8 0 1 1 42.5,82 A8,8 0 1 1 42.5,66 Z" />
     <path
         android:fillColor="#00000000"
-        android:pathData="M69.62,36.10 L69.62,80.59"
+        android:pathData="M54,46 L54,82"
         android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="6.33"
+        android:strokeWidth="5"
         android:strokeLineCap="round" />
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M69.62,24.27 A2.83,2.83 0 1 1 69.62,29.93 A2.83,2.83 0 1 1 69.62,24.27 Z" />
+        android:pathData="M54,35.5 A5.5,5.5 0 1 1 54,46.5 A5.5,5.5 0 1 1 54,35.5 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M40,30 C34,37 34,45 40,52 M34,25 C25,35 25,47 34,57 M28,20 C16,33 16,49 28,62 M68,30 C74,37 74,45 68,52 M74,25 C83,35 83,47 74,57 M80,20 C92,33 92,49 80,62"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round" />
 </vector>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <!-- Dark Cyber-Tech navy so the gradient gold/cyan/blue/purple mark stands out. -->
+    <solid android:color="#0D1117" />
+</shape>
