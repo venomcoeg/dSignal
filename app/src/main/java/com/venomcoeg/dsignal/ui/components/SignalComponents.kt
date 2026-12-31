@@ -152,23 +152,29 @@ fun SignalBars(
 
 /** One tile of the hero card footer (Cell ID / PCI / TAC / eNB). */
 @Composable
-fun RowScope.InfoTile(label: String, value: String?) {
+fun RowScope.InfoTile(
+    label: String,
+    value: String?,
+    weight: Float = 1f,
+) {
     Column(
         modifier = Modifier
-            .weight(1f)
+            .weight(weight)
             .clip(RoundedCornerShape(12.dp))
             .background(TrackDark.copy(alpha = 0.55f))
-            .padding(horizontal = 8.dp, vertical = 8.dp),
+            .padding(horizontal = 6.dp, vertical = 8.dp),
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             color = TextSecondary,
+            maxLines = 1,
+            softWrap = false,
         )
         Spacer(modifier = Modifier.height(3.dp))
         Text(
             text = value ?: "--",
-            style = MaterialTheme.typography.bodyMedium,
+            fontSize = 12.sp,
             color = if (value == null) TextSecondary else TextPrimary,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,

@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.venomcoeg.dsignal.model.MetricKind
@@ -290,11 +291,24 @@ private fun HeroCard(snapshot: SignalSnapshot) {
                         )
                     }
                     Spacer(modifier = Modifier.height(2.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Pill(
-                            text = "${snapshot.heroLabel} · ${heroQuality.label}",
-                            foreground = barColor,
-                            background = barColor.copy(alpha = 0.14f),
+                    Pill(
+                        text = "${snapshot.heroLabel} · ${heroQuality.label}",
+                        foreground = barColor,
+                        background = barColor.copy(alpha = 0.14f),
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = cell?.band ?: "--",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = AccentCyan,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                         if (cell != null) {
                             Pill(
@@ -304,16 +318,6 @@ private fun HeroCard(snapshot: SignalSnapshot) {
                             )
                         }
                     }
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = cell?.band ?: "--",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = AccentCyan,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
                     Spacer(modifier = Modifier.height(3.dp))
                     Text(
                         text = cell?.frequency ?: "Frekuensi --",
@@ -330,13 +334,14 @@ private fun HeroCard(snapshot: SignalSnapshot) {
             Spacer(modifier = Modifier.height(14.dp))
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                InfoTile(label = "Cell ID", value = cell?.cellId)
-                InfoTile(label = "PCI", value = cell?.pci)
+                InfoTile(label = "Cell ID", value = cell?.cellId, weight = 1.35f)
+                InfoTile(label = "PCI", value = cell?.pci, weight = 0.7f)
                 InfoTile(
                     label = if (snapshot.networkType == "LTE" || snapshot.networkType == "4G" || snapshot.networkType == "4G+") "TAC" else "TAC/LAC",
                     value = cell?.tac,
+                    weight = 0.85f,
                 )
-                InfoTile(label = "eNB", value = cell?.enb)
+                InfoTile(label = "eNB", value = cell?.enb, weight = 1.1f)
             }
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -375,7 +380,7 @@ private fun WifiInfoCard(wifi: com.venomcoeg.dsignal.model.WifiInfo) {
 
     GlassCard {
         Column(modifier = Modifier.padding(14.dp)) {
-            // ---------- Baris atas: ikon + SSID (tanpa badge band) kiri, dBm besar kanan ----------
+            // ---------- Baris atas: ikon + SSID kiri (ellipsis), badge speed kanan ----------
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     imageVector = Icons.Rounded.Wifi,
@@ -384,69 +389,83 @@ private fun WifiInfoCard(wifi: com.venomcoeg.dsignal.model.WifiInfo) {
                     modifier = Modifier.size(26.dp),
                 )
                 Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = wifi.ssid ?: "<unknown ssid>",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = TextPrimary,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = wifi.rssi?.toString() ?: "--",
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = if (wifi.rssi == null) TextSecondary else TextPrimary,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Spacer(modifier = Modifier.height(3.dp))
-                    Text(
-                        text = "dBm · ${rssiQuality.label}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary,
+                Text(
+                    text = wifi.ssid ?: "<unknown ssid>",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                wifi.linkSpeedMbps?.let {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Pill(
+                        text = "$it Mbps",
+                        foreground = WifiBlue,
+                        background = WifiBlue.copy(alpha = 0.14f),
                     )
                 }
             }
 
-            // Spacer di bawah baris SSID sesuai desain
             Spacer(modifier = Modifier.height(10.dp))
 
-            // ---------- Baris bawah: signal bars kiri, badges tengah, link speed kanan ----------
+            // ---------- Baris bawah: simetris seperti HeroSignalCard ----------
             Row(verticalAlignment = Alignment.CenterVertically) {
-                SignalBars(
-                    level = wifiSignalLevel(wifi.rssi),
-                    modifier = Modifier
-                        .weight(0.5f)
-                        .height(32.dp),
-                    barColor = barColor,
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                // Badges kiri: 5 GHz dan Ch 124 jika muat
-                Pill(
-                    text = "5 GHz",
-                    foreground = WifiBlue,
-                    background = WifiBlue.copy(alpha = 0.14f),
-                )
-                wifi.channel?.let {
-                    Pill(
-                        text = "Ch $it",
-                        foreground = TextSecondary,
-                        background = TrackDark,
+                // Kiri: badge band di atas 5 bar sinyal (lebar mengikuti bar sinyal)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = wifi.band ?: "--",
+                        fontSize = 10.sp,
+                        color = WifiBlue,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    SignalBars(
+                        level = wifiSignalLevel(wifi.rssi),
+                        modifier = Modifier.height(32.dp),
+                        barColor = barColor,
                     )
                 }
-                // Link speed di kanan
-                Column(modifier = Modifier.weight(0.5f)) {
-                    wifi.linkSpeedMbps?.let {
-                        Pill(
-                            text = "Link Speed $it Mbps",
-                            foreground = WifiBlue,
-                            background = WifiBlue.copy(alpha = 0.14f),
+                Spacer(modifier = Modifier.width(12.dp))
+                // Tengah: angka dBm besar + pill kualitas dengan warna seperti HeroSignalCard
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text(
+                            text = wifi.rssi?.toString() ?: "--",
+                            style = MaterialTheme.typography.headlineLarge,
+                            color = if (wifi.rssi == null) TextSecondary else TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "dBm",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary,
+                            modifier = Modifier.padding(bottom = 5.dp),
                         )
                     }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Pill(
+                        text = rssiQuality.label,
+                        foreground = barColor,
+                        background = barColor.copy(alpha = 0.14f),
+                    )
+                }
+                // Kanan: channel sejajar posisi band di HeroSignalCard
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = wifi.channel?.let { "Ch $it" } ?: "Ch --",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = AccentCyan,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
             }
         }
