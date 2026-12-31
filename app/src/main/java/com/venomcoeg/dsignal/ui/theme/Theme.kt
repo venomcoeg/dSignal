@@ -26,6 +26,7 @@ val TextPrimary = Color(0xFFE6EDF3)
 val TextSecondary = Color(0xFF8B949E)
 val TrackDark = Color(0xFF21262D)
 val OnAccentDark = Color(0xFF00131A)
+val WifiBlue = Color(0xFF2196F3)
 
 private val dSignalColorScheme = darkColorScheme(
     primary = AccentCyan,

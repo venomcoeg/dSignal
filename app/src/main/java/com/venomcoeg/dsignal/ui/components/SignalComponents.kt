@@ -170,6 +170,7 @@ fun RowScope.InfoTile(label: String, value: String?) {
             color = if (value == null) TextSecondary else TextPrimary,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
+            softWrap = false,
         )
     }
 }

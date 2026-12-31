@@ -4,6 +4,11 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.LocationManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.NetworkInfo
+import android.net.wifi.WifiInfo as SystemWifiInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.telephony.CellIdentityCdma
 import android.telephony.CellIdentityGsm
@@ -58,6 +63,12 @@ class SignalRepository(private val context: Context) {
     private val subscriptionManager: SubscriptionManager
         get() = context.getSystemService(SubscriptionManager::class.java)
 
+    private val connectivityManager: ConnectivityManager
+        get() = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+
+    private val wifiManager: WifiManager
+        get() = context.getSystemService(Context.WIFI_SERVICE) as WifiManager
+
     private val hasLocationPermission: Boolean
         get() = ContextCompat.checkSelfPermission(
             context, Manifest.permission.ACCESS_FINE_LOCATION
@@ -66,6 +77,11 @@ class SignalRepository(private val context: Context) {
     private val hasPhoneStatePermission: Boolean
         get() = ContextCompat.checkSelfPermission(
             context, Manifest.permission.READ_PHONE_STATE
+        ) == PackageManager.PERMISSION_GRANTED
+
+    private val hasWifiPermission: Boolean
+        get() = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.ACCESS_FINE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
 
     /** Android requires the location toggle to be on before it exposes Cell ID data. */
@@ -78,6 +94,60 @@ class SignalRepository(private val context: Context) {
                 lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
         } catch (t: Throwable) {
             false
+        }
+    }
+
+    /** Returns true when the currently active network transport is WiFi. */
+    fun isWifiActive(): Boolean {
+        if (!hasWifiPermission) return false
+        return try {
+            val network = connectivityManager.activeNetwork
+            if (network == null) return false
+            val caps = connectivityManager.getNetworkCapabilities(network) ?: return false
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+        } catch (t: Throwable) {
+            false
+        }
+    }
+
+    /** Reads WiFi details when WiFi is the active transport. */
+    fun readWifi(): com.venomcoeg.dsignal.model.WifiInfo? {
+        if (!isWifiActive()) return null
+        return try {
+            val wifiInfo: SystemWifiInfo = wifiManager.connectionInfo
+            if (wifiInfo == null) return null
+            val ssid = wifiInfo.ssid?.let {
+                when {
+                    it == null || it == "<unknown ssid>" || it.isEmpty() -> null
+                    else -> it.removeSurrounding("\"")
+                }
+            }
+            val rssi = wifiInfo.rssi
+            val linkSpeed = wifiInfo.linkSpeed
+            val freq = wifiInfo.frequency
+            // channelNumber is not available pre-API 33; derive channel from frequency
+            val channel = when {
+                freq in 2412..2484 -> (freq - 2412) / 5 + 1
+                freq in 5170..5825 -> (freq - 5170) / 5 + 1
+                freq in 5955..7115 -> (freq - 5955) / 5 + 1
+                else -> null
+            }
+            val band = when {
+                freq in 2400..2483 -> "2.4 GHz"
+                freq in 5150..5850 -> "5 GHz"
+                freq in 5925..7125 -> "6 GHz"
+                else -> "?"
+            }
+            com.venomcoeg.dsignal.model.WifiInfo(
+                ssid = ssid,
+                rssi = if (rssi == -127 || rssi == Int.MAX_VALUE) null else rssi,
+                linkSpeedMbps = if (linkSpeed <= 0) null else linkSpeed,
+                frequencyMhz = if (freq <= 0) null else freq,
+                channel = channel,
+                band = band,
+            )
+        } catch (t: Throwable) {
+            null
         }
     }
 
@@ -124,7 +194,9 @@ class SignalRepository(private val context: Context) {
         val locationPermission = hasLocationPermission
         val phonePermission = hasPhoneStatePermission
 
-        val sims = readSims()
+        val wifiActive = isWifiActive()
+        val sims = readSims().map { it.copy(standby = wifiActive) }
+        val wifiInfo = if (wifiActive) readWifi() else null
         val subId = when {
             selectedSubId > 0 -> selectedSubId
             else -> try {
@@ -185,6 +257,7 @@ class SignalRepository(private val context: Context) {
             hasLocationPermission = locationPermission,
             hasPhoneStatePermission = phonePermission,
             message = message,
+            wifi = wifiInfo,
         )
     }
 
@@ -233,8 +306,9 @@ class SignalRepository(private val context: Context) {
         val pci = id.pci.takeIf { it != CellInfo.UNAVAILABLE }
         val earfcn = id.earfcn.takeIf { it != CellInfo.UNAVAILABLE }
         // CellIdentityLte#getBandwidth only exists since Android 9.
+        // CellInfo.UNAVAILABLE == Integer.MAX_VALUE; reject it and absurdly large values.
         val bandwidth = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            id.bandwidth.takeIf { it > 0 }
+            id.bandwidth.takeIf { it > 0 && it < 200_000 }
         } else {
             null
         }

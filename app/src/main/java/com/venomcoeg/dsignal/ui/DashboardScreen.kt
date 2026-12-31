@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.CellTower
 import androidx.compose.material.icons.rounded.Dialpad
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -62,6 +63,7 @@ import com.venomcoeg.dsignal.ui.theme.SignalGreen
 import com.venomcoeg.dsignal.ui.theme.TextPrimary
 import com.venomcoeg.dsignal.ui.theme.TextSecondary
 import com.venomcoeg.dsignal.ui.theme.TrackDark
+import com.venomcoeg.dsignal.ui.theme.WifiBlue
 import com.venomcoeg.dsignal.core.formatBytes
 import com.venomcoeg.dsignal.core.formatDuration
 import com.venomcoeg.dsignal.core.formatKbps
@@ -113,6 +115,10 @@ fun DashboardScreen(
             )
         }
 
+        snapshot.wifi?.let { wifi ->
+            WifiInfoCard(wifi = wifi)
+        }
+
         HeroCard(snapshot = snapshot)
         MetricGrid(snapshot = snapshot)
         TrafficSection(traffic = traffic, speedTest = speedTest, onSpeedTest = onSpeedTest)
@@ -149,6 +155,13 @@ private fun HeaderSection(
             Spacer(modifier = Modifier.height(4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 NetworkBadge(networkType = snapshot.networkType)
+                if (snapshot.wifi != null) {
+                    Pill(
+                        text = "WiFi",
+                        foreground = WifiBlue,
+                        background = WifiBlue.copy(alpha = 0.14f),
+                    )
+                }
                 Pill(
                     text = snapshot.plmn,
                     foreground = TextSecondary,
@@ -197,7 +210,11 @@ private fun HeaderSection(
                         .padding(horizontal = 12.dp, vertical = 7.dp),
                 ) {
                     Text(
-                        text = "SIM ${sim.slotIndex + 1} · ${sim.name}",
+                        text = if (sim.standby) {
+                            "SIM ${sim.slotIndex + 1} · ${sim.name} (Seluler Standby)"
+                        } else {
+                            "SIM ${sim.slotIndex + 1} · ${sim.name}"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (selected) AccentCyan else TextSecondary,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
@@ -325,6 +342,95 @@ private fun HeroCard(snapshot: SignalSnapshot) {
             }
         }
     }
+}
+
+// ---------------------------------------------------------------- wifi info card
+
+@Composable
+private fun WifiInfoCard(wifi: com.venomcoeg.dsignal.model.WifiInfo) {
+    val rssiQuality = when {
+        wifi.rssi == null -> Quality.NA
+        wifi.rssi >= -50 -> Quality.EXCELLENT
+        wifi.rssi >= -60 -> Quality.GOOD
+        wifi.rssi >= -70 -> Quality.FAIR
+        else -> Quality.BAD
+    }
+    val barColor = qualityColor(rssiQuality)
+
+    GlassCard {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.Wifi,
+                    contentDescription = null,
+                    tint = WifiBlue,
+                    modifier = Modifier.size(30.dp),
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = wifi.ssid ?: "<unknown ssid>",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Pill(
+                            text = wifi.band ?: "--",
+                            foreground = WifiBlue,
+                            background = WifiBlue.copy(alpha = 0.14f),
+                        )
+                        wifi.channel?.let {
+                            Pill(
+                                text = "Ch $it",
+                                foreground = TextSecondary,
+                                background = TrackDark,
+                            )
+                        }
+                        wifi.linkSpeedMbps?.let {
+                            Pill(
+                                text = "$it Mbps",
+                                foreground = TextSecondary,
+                                background = TrackDark,
+                            )
+                        }
+                    }
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = wifi.rssi?.toString() ?: "--",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = if (wifi.rssi == null) TextSecondary else TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = "dBm · ${rssiQuality.label}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+            HorizontalDivider(color = BorderDark)
+            Spacer(modifier = Modifier.height(14.dp))
+
+            SignalBars(level = wifiSignalLevel(wifi.rssi), barColor = barColor)
+        }
+    }
+}
+
+private fun wifiSignalLevel(rssi: Int?): Int = when {
+    rssi == null -> 0
+    rssi >= -50 -> 5
+    rssi >= -60 -> 4
+    rssi >= -70 -> 3
+    rssi >= -80 -> 2
+    rssi >= -90 -> 1
+    else -> 0
 }
 
 // ---------------------------------------------------------------- metric grid

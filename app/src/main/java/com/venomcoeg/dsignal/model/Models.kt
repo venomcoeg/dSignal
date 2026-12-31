@@ -7,6 +7,8 @@ data class SimSlot(
     val plmn: String,
     val slotIndex: Int,
     val isDefaultData: Boolean,
+    /** "Seluler Standby" when WiFi is the active data transport. */
+    val standby: Boolean = false,
 )
 
 /** Decoded serving cell information. */
@@ -64,6 +66,16 @@ enum class MetricKind(val label: String, val unit: String, val min: Float, val m
     }
 }
 
+/** WiFi information when the active data transport is WiFi. */
+data class WifiInfo(
+    val ssid: String?,
+    val rssi: Int?,
+    val linkSpeedMbps: Int?,
+    val frequencyMhz: Int?,
+    val channel: Int?,
+    val band: String?,
+)
+
 /** Full dashboard state, refreshed every 1-2 seconds. */
 data class SignalSnapshot(
     val timestamp: Long = 0L,
@@ -87,6 +99,8 @@ data class SignalSnapshot(
     val hasLocationPermission: Boolean = false,
     val hasPhoneStatePermission: Boolean = false,
     val message: String? = null,
+    /** WiFi info when the active data transport is WiFi; null otherwise. */
+    val wifi: WifiInfo? = null,
 ) {
     val metrics: List<Pair<MetricKind, Float?>>
         get() = listOf(

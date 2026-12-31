@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.CellTower
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.SignalCellularAlt
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -55,11 +56,13 @@ import com.venomcoeg.dsignal.ui.theme.SignalGreen
 import com.venomcoeg.dsignal.ui.theme.TextPrimary
 import com.venomcoeg.dsignal.ui.theme.TextSecondary
 import com.venomcoeg.dsignal.ui.theme.WarnAmber
+import com.venomcoeg.dsignal.ui.theme.WifiBlue
 
 private val REQUIRED_PERMISSIONS = arrayOf(
     Manifest.permission.ACCESS_FINE_LOCATION,
     Manifest.permission.READ_PHONE_STATE,
     Manifest.permission.POST_NOTIFICATIONS,
+    Manifest.permission.ACCESS_WIFI_STATE,
 )
 
 /** Root composable: permission gate first, single dashboard screen afterwards. */
@@ -185,6 +188,12 @@ private fun PermissionGate(onRequest: () -> Unit) {
                     tint = WarnAmber,
                     title = "Notifikasi",
                     description = "Menampilkan speed meter di sebelah jam status bar",
+                )
+                PermissionRow(
+                    icon = Icons.Rounded.Wifi,
+                    tint = WifiBlue,
+                    title = "WiFi",
+                    description = "Membaca SSID, RSSI, channel, dan kecepatan router",
                 )
             }
         }
