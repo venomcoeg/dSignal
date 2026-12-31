@@ -195,87 +195,89 @@ private fun ModemControlCard(
         loginFailed -> BadRed
         else -> TextPrimary
     }
+    val brandBadge: Pair<String, Color>? = when {
+        modem.brand == ModemBrand.ZTE -> "ZTE" to AccentCyan
+        modem.brand == ModemBrand.HUAWEI -> "HUAWEI" to BadRed
+        modem.brand == ModemBrand.WIFI_ONLY -> null
+        !modem.brandName.isNullOrBlank() -> modem.brandName to SignalGreen
+        else -> null
+    }
 
     GlassCard {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(14.dp),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // Left: IP input + detection badge row
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = "Input IP Modem",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = AccentCyan.copy(alpha = 0.7f),
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                OutlinedTextField(
-                    value = ip,
-                    onValueChange = onIpChange,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .onFocusChanged { isFocused = it.isFocused },
-                    singleLine = true,
-                    // Example IP disappears the moment the field is tapped.
-                    placeholder = if (!isFocused && ip.isEmpty()) {
-                        {
-                            Text(
-                                text = "192.168.0.1",
-                                maxLines = 1,
-                                softWrap = false,
-                            )
+            // Row 1: full-width IP input with the auto brand badge inside leadingIcon.
+            Text(
+                text = "Input IP Modem",
+                style = MaterialTheme.typography.labelSmall,
+                color = AccentCyan.copy(alpha = 0.7f),
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+            OutlinedTextField(
+                value = ip,
+                onValueChange = onIpChange,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { isFocused = it.isFocused },
+                singleLine = true,
+                // Example IP disappears the moment the field is tapped.
+                placeholder = if (!isFocused && ip.isEmpty()) {
+                    {
+                        Text(
+                            text = "192.168.0.1",
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                } else {
+                    null
+                },
+                leadingIcon = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (brandBadge != null) {
+                            ModemBrandChip(label = brandBadge.first, accent = brandBadge.second)
+                            Spacer(modifier = Modifier.width(8.dp))
                         }
-                    } else {
-                        null
-                    },
-                    leadingIcon = {
                         Icon(
                             imageVector = Icons.Rounded.Wifi,
                             contentDescription = null,
                             tint = AccentCyan,
                             modifier = Modifier.size(20.dp),
                         )
-                    },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        // Neon cyan: decisive on focus, soft alpha glow when idle.
-                        focusedBorderColor = AccentCyan,
-                        unfocusedBorderColor = AccentCyan.copy(alpha = 0.35f),
-                        focusedPlaceholderColor = TextSecondary,
-                        unfocusedPlaceholderColor = TextSecondary.copy(alpha = 0.7f),
-                        cursorColor = AccentCyan,
-                        focusedContainerColor = AccentCyan.copy(alpha = 0.08f),
-                        unfocusedContainerColor = AccentCyan.copy(alpha = 0.035f),
-                    ),
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    ModemBrandBadge(brand = modem.brand)
-                }
-            }
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+                },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    // Neon cyan: decisive on focus, soft alpha glow when idle.
+                    focusedBorderColor = AccentCyan,
+                    unfocusedBorderColor = AccentCyan.copy(alpha = 0.35f),
+                    focusedPlaceholderColor = TextSecondary,
+                    unfocusedPlaceholderColor = TextSecondary.copy(alpha = 0.7f),
+                    cursorColor = AccentCyan,
+                    focusedContainerColor = AccentCyan.copy(alpha = 0.08f),
+                    unfocusedContainerColor = AccentCyan.copy(alpha = 0.035f),
+                ),
+            )
 
-            // Right: two stacked buttons, identical width & height
-            Column(
-                modifier = Modifier.width(124.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            // Row 2: two equal-width, equal-height buttons (Deteksi | Login).
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Button(
                     onClick = onDetect,
                     enabled = !modem.isDetecting,
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .weight(1f)
                         .height(48.dp),
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
@@ -313,7 +315,7 @@ private fun ModemControlCard(
                 OutlinedButton(
                     onClick = onLoginClick,
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .weight(1f)
                         .height(48.dp),
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(width = 1.dp, color = loginBorder),
@@ -370,27 +372,21 @@ private fun ModemControlCard(
 }
 
 @Composable
-private fun ModemBrandBadge(brand: ModemBrand) {
-    when (brand) {
-        ModemBrand.ZTE -> Pill(
-            text = "ZTE",
-            foreground = AccentCyan,
-            background = AccentCyan.copy(alpha = 0.14f),
-        )
-        ModemBrand.HUAWEI -> Pill(
-            text = "Huawei",
-            foreground = WarnAmber,
-            background = WarnAmber.copy(alpha = 0.14f),
-        )
-        ModemBrand.WIFI_ONLY -> Pill(
-            text = "Wi-Fi Standar",
-            foreground = WifiBlue,
-            background = WifiBlue.copy(alpha = 0.14f),
-        )
-        ModemBrand.UNKNOWN -> Pill(
-            text = "Belum terdeteksi",
-            foreground = TextSecondary,
-            background = TrackDark,
+private fun ModemBrandChip(label: String, accent: Color) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(accent.copy(alpha = 0.16f))
+            .padding(horizontal = 7.dp, vertical = 3.dp),
+    ) {
+        Text(
+            text = label,
+            color = accent,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

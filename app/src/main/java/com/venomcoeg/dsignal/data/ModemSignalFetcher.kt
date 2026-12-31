@@ -227,6 +227,7 @@ class ModemSignalFetcher(context: Context) {
             _state.update {
                 it.copy(
                     brand = ModemBrand.ZTE,
+                    brandName = null,
                     status = ModemConnStatus.GUEST,
                     activeIp = ip,
                     message = "ZTE CPE terdeteksi (mode tamu / HTML)",
@@ -246,6 +247,7 @@ class ModemSignalFetcher(context: Context) {
             _state.update {
                 it.copy(
                     brand = ModemBrand.HUAWEI,
+                    brandName = null,
                     status = ModemConnStatus.GUEST,
                     activeIp = ip,
                     message = "Huawei / Orbit terdeteksi (adapter dasar)",
@@ -255,10 +257,28 @@ class ModemSignalFetcher(context: Context) {
             return
         }
 
-        // 4) Plain Wi-Fi gateway.
+        // 4) Other CPE brands (TP-Link / Tenda / FiberHome / ...).
+        val otherBrand = detectOtherBrand(html, server)
+        if (otherBrand != null) {
+            _state.update {
+                it.copy(
+                    brand = ModemBrand.UNKNOWN,
+                    brandName = otherBrand,
+                    status = ModemConnStatus.GUEST,
+                    activeIp = ip,
+                    message = "$otherBrand terdeteksi (adapter dasar)",
+                    lastHttpInfo = "Brand $otherBrand (HTTP ${root?.code ?: "-"})",
+                    updatedAt = System.currentTimeMillis(),
+                )
+            }
+            return
+        }
+
+        // 5) Plain Wi-Fi gateway.
         _state.update {
             it.copy(
                 brand = ModemBrand.WIFI_ONLY,
+                brandName = null,
                 status = ModemConnStatus.WIFI_ONLY,
                 activeIp = ip,
                 message = "Tidak ada API modem seluler di gateway ini (Wi-Fi standar).",
@@ -346,6 +366,7 @@ class ModemSignalFetcher(context: Context) {
         _state.update {
             it.copy(
                 brand = ModemBrand.ZTE,
+                brandName = null,
                 activeIp = ip,
                 status = if (loggedIn) ModemConnStatus.LOGGED_IN else ModemConnStatus.GUEST,
                 message = null,
@@ -450,6 +471,7 @@ class ModemSignalFetcher(context: Context) {
         _state.update {
             it.copy(
                 brand = ModemBrand.HUAWEI,
+                brandName = null,
                 status = ModemConnStatus.GUEST,
                 activeIp = ip,
                 signalBar = icon ?: it.signalBar,
@@ -763,6 +785,19 @@ class ModemSignalFetcher(context: Context) {
         return h.contains("goform") || h.contains("zte") ||
             h.contains("mc8501") || h.contains("mc801") ||
             server.lowercase().contains("zte")
+    }
+
+    private fun detectOtherBrand(html: String?, server: String): String? {
+        val text = (html.orEmpty() + " " + server).lowercase()
+        return when {
+            text.contains("tp-link") || text.contains("tplink") -> "TP-Link"
+            text.contains("tenda") -> "Tenda"
+            text.contains("fiberhome") -> "FiberHome"
+            text.contains("d-link") || text.contains("dlink") -> "D-Link"
+            text.contains("asus") -> "ASUS"
+            text.contains("mikrotik") -> "MikroTik"
+            else -> null
+        }
     }
 
     private fun String.clean(): String? =

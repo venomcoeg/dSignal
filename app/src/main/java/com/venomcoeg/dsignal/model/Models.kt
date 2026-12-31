@@ -199,6 +199,8 @@ data class ModemState(
     /** IP currently being queried. */
     val activeIp: String? = null,
     val brand: ModemBrand = ModemBrand.UNKNOWN,
+    /** Short name for detected brands outside ZTE/Huawei (TP-Link, Tenda, FiberHome, ...). */
+    val brandName: String? = null,
     val status: ModemConnStatus = ModemConnStatus.IDLE,
     /** True only for a user-initiated detection (drives the Deteksi spinner). */
     val isDetecting: Boolean = false,
