@@ -445,7 +445,6 @@ private fun WifiInfoCard(wifi: com.venomcoeg.dsignal.model.WifiInfo) {
                             text = "Link Speed $it Mbps",
                             foreground = WifiBlue,
                             background = WifiBlue.copy(alpha = 0.14f),
-                            fontSize = 10f,
                         )
                     }
                 }
