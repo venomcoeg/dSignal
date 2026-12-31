@@ -33,6 +33,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -184,6 +185,13 @@ private fun ModemIpCard(
                     onValueChange = onIpChange,
                     modifier = Modifier.weight(1f),
                     singleLine = true,
+                    label = {
+                        Text(
+                            text = "Input IP Modem",
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    },
                     placeholder = {
                         Text(
                             text = "192.168.0.1",
@@ -201,6 +209,18 @@ private fun ModemIpCard(
                     },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        // Neon cyan accent: full glow on focus, soft alpha when idle.
+                        focusedBorderColor = AccentCyan,
+                        unfocusedBorderColor = AccentCyan.copy(alpha = 0.35f),
+                        focusedLabelColor = AccentCyan,
+                        unfocusedLabelColor = AccentCyan.copy(alpha = 0.6f),
+                        focusedPlaceholderColor = TextSecondary,
+                        unfocusedPlaceholderColor = TextSecondary.copy(alpha = 0.7f),
+                        cursorColor = AccentCyan,
+                        focusedContainerColor = AccentCyan.copy(alpha = 0.08f),
+                        unfocusedContainerColor = AccentCyan.copy(alpha = 0.035f),
+                    ),
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Button(
