@@ -5,7 +5,16 @@
 Native Android signal & network dashboard — **Kotlin + Jetpack Compose (Material 3)** with a
 dark cyber-tech theme. Package: `com.venomcoeg.dsignal`. Min SDK 26, target/compile SDK 35.
 
-![dSignal Modem Tab — 5G NR & BTS](docs/screenshots/modem-5g.png)
+<table>
+  <tr>
+    <td><b>Tab Modem (5G NR / ZTE MC8501)</b></td>
+    <td><b>Tab Seluler</b></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/modem-5g.png" width="300" alt="dSignal Modem Tab"></td>
+    <td><img src="docs/screenshots/seluler-live.png" width="300" alt="dSignal Seluler Tab"></td>
+  </tr>
+</table>
 
 ## Features
 
