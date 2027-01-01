@@ -6,6 +6,7 @@ Native Android signal & network dashboard — **Kotlin + Jetpack Compose (Materi
 dark cyber-tech theme. Package: `com.venomcoeg.dsignal`. Min SDK 26, target/compile SDK 35.
 
 ![dSignal Dashboard](docs/screenshot-dashboard.png)
+![dSignal Modem Tab — 5G NR & BTS](docs/screenshots/modem-5g.png)
 
 ## Features
 
@@ -40,7 +41,33 @@ dark cyber-tech theme. Package: `com.venomcoeg.dsignal`. Min SDK 26, target/comp
 - **Quick actions** — *Refresh BTS* and *Mode Jaringan* (opens the in-app Phone Info
   screen, which in turn opens the system RadioInfo / 4636 network settings).
 
+## Modem Tab — ZTE MC8501 (OpenWrt ubus)
+
+- **Auto ping widget** — real-time ping to **8.8.8.8** (fallback **1.1.1.1**) updated every
+  3 seconds with colour-coded quality badge (green < 50 ms, yellow 50–120 ms, red > 120 ms /
+  offline). No input field required; runs automatically while the Modem tab is open.
+- **OpenWrt JSON-RPC ubus** — reads `zte_nwinfo_api` / `nwinfo_get_netinfo` directly from the
+  ZTE MC8501 router via POST `http://192.168.0.1/ubus/?t=<ts>` with `webtoken` session cookie,
+  including public-session fallback (`0000...0000`) when the cookie is not yet available.
+- **Automatic eNB/gNB ID** — when the modem does not report eNB/gNB directly, it is derived
+  from Cell ID (`CellID shr 8` on LTE, `CellID shr 14` on 5G NR) and shown in the **eNB/gNB**
+  tile so it never stays `--`.
+- **NR-ARFCN label** — the channel tile dynamically shows **EARFCN** on 4G / **NR-ARFCN** on 5G
+  networks.
+- **Operator name normalization** — fixes truncated `"MyRepubli"` → full `"MyRepublic"`; alignment
+  fixes keep **dBm**, **Excellent**, **5G NR**, and **BTS • MyRepublic** fully visible without
+  cropping.
+
 ## Changelog
+
+### v1.0.4 (versionCode 5)
+- Added **Auto Ping** widget to the Modem tab (8.8.8.8 / 1.1.1.1 fallback, colour-coded quality).
+- Added **OpenWrt ubus JSON-RPC** reader for ZTE MC8501 signal (RSRP/RSRQ/SINR/Cell ID/PCI/Band/
+  EARFCN/NR-ARFCN/TAC) with public-session fallback.
+- Added automatic **eNB/gNB ID** calculation from Cell ID (LTE shr 8 / 5G shr 14).
+- Fixed operator name truncation (**MyRepubli → MyRepublic**) and alignment of
+  dBm / Excellent / 5G NR / BTS badges in the Modem tab.
+- Bumped `versionCode` to **5** and `versionName` to **1.0.4**.
 
 ### v1.0.3 (versionCode 4)
 - Redesigned the **Quick Speed Test** result into a compact accent card

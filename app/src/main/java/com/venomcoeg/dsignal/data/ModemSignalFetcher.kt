@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.wifi.WifiManager
 import android.util.Base64
+import android.util.Log
 import com.venomcoeg.dsignal.model.ModemBrand
 import com.venomcoeg.dsignal.model.ModemConnStatus
 import com.venomcoeg.dsignal.model.ModemLoginEvent
@@ -20,6 +21,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
 import java.net.HttpURLConnection
@@ -33,9 +35,11 @@ import kotlin.math.roundToInt
  *
  * Talks directly to a home / mobile broadband CPE over the Wi-Fi LAN (no root, no
  * internet dependency for the radio read):
- *  - ZTE CPE (MyRepublic Air / MC8501 / MC801A ...): `goform_get_cmd_process` JSON,
- *    optional local admin login (`goform_set_cmd_process` LOGIN) with cookie session,
- *    plus an `index.html` regex fallback for guest mode.
+ *  - ZTE CPE (MyRepublic Air / MC8501 / MC801A ...):
+ *      * OpenWrt JSON-RPC ubus (`/ubus/?t=...`) — primary for MC8501.
+ *      * `goform_get_cmd_process` JSON — legacy fallback.
+ *      * optional local admin login (`goform_set_cmd_process` LOGIN) with cookie session,
+ *        plus an `index.html` regex fallback for guest mode.
  *  - Huawei / Orbit: minimal brand detection through `/api/monitoring/status`.
  *  - Plain Wi-Fi gateway with no modem API: [ModemBrand.WIFI_ONLY].
  *
@@ -54,6 +58,10 @@ class ModemSignalFetcher(context: Context) {
     // Concurrent because the integrated WebView JS bridge imports cookies from
     // binder threads while the IO poller reads the same jar.
     private val cookies = ConcurrentHashMap<String, String>()
+
+    /** OpenWrt ubus session ID (from webtoken cookie / ubus login). Populated via
+     * [importWebViewCookies] or [setUbusSessionId]. */
+    private var ubusSessionId: String? = null
 
     private val _state = MutableStateFlow(initialState())
     val state: StateFlow<ModemState> = _state
@@ -81,7 +89,12 @@ class ModemSignalFetcher(context: Context) {
                     if (!ip.isNullOrBlank() && fetchMutex.tryLock()) {
                         try {
                             when (current.brand) {
-                                ModemBrand.ZTE -> queryZte(ip)
+                                ModemBrand.ZTE -> {
+                                    // Try OpenWrt ubus first for MC8501, fall back to goform.
+                                    if (!queryUbus(ip)) {
+                                        queryZte(ip)
+                                    }
+                                }
                                 ModemBrand.HUAWEI -> queryHuawei(ip)
                                 else -> fullDetect(ip, manual = false)
                             }
@@ -193,10 +206,18 @@ class ModemSignalFetcher(context: Context) {
         }
     }
 
+    /** Sets the OpenWrt ubus session ID (e.g. extracted from WebView `webtoken` cookie
+     * or from a ubus login response). Used by [queryUbus] for authenticated calls. */
+    fun setUbusSessionId(sessionId: String?) {
+        ubusSessionId = sessionId?.takeIf { it.isNotBlank() }
+        Log.d("DSIGNAL_UBUS", "sessionId set: ${ubusSessionId?.take(12) ?: "(null)"}")
+    }
+
     fun clearPassword() {
         prefs.edit().remove(KEY_PASSWORD).apply()
         cookies.clear()
-        _state.update { it.copy(hasSavedPassword = false, loginFailed = false) }
+        ubusSessionId = null
+        _state.update { it.copy(hasSavedPassword = false, loginFailed = false, ubusSessionId = null) }
     }
 
     fun consumeLoginEvent() {
@@ -210,9 +231,17 @@ class ModemSignalFetcher(context: Context) {
      * (`CookieManager.getCookie(...)` for the http/https origins) into this
      * fetcher's jar, so the native polling requests reuse the exact browser
      * session that passed the ZTE 307/LD redirect flow.
+     *
+     * Also extracts the `webtoken` cookie as the OpenWrt ubus session ID.
      */
     fun importWebViewCookies(vararg cookieHeaders: String?) {
         cookieHeaders.forEach { mergeCookieHeader(it) }
+        // Extract webtoken as ubus session id.
+        val token = cookies["webtoken"] ?: cookies["WebToken"] ?: cookies["WEBTOKEN"]
+        if (token != null) {
+            ubusSessionId = token
+            Log.d("DSIGNAL_UBUS", "webtoken extracted from cookies: ${token.take(12)}...")
+        }
     }
 
     /**
@@ -236,6 +265,9 @@ class ModemSignalFetcher(context: Context) {
     ): ModemWebIngestResult {
         val ip = normalizeIp(ipInput)
         mergeCookieHeader(cookieHeader)
+        // Re-extract webtoken after merge.
+        val token = cookies["webtoken"] ?: cookies["WebToken"] ?: cookies["WEBTOKEN"]
+        if (token != null) ubusSessionId = token
 
         // 1) Direct goform JSON returned by the in-WebView fetch().
         var map = signalJson?.let { parseZteCommands(it) }
@@ -414,11 +446,15 @@ class ModemSignalFetcher(context: Context) {
             _state.update { it.copy(status = ModemConnStatus.DETECTING) }
         }
 
-        // 1) ZTE JSON command endpoint.
+        // 1) Try OpenWrt ubus first (ZTE MC8501 primary path).
+        val ubusResult = runCatching { queryUbus(ip) }.getOrNull()
+        if (ubusResult == true) return
+
+        // 2) ZTE JSON command endpoint (legacy fallback).
         val zteResult = runCatching { queryZte(ip) }.getOrNull()
         if (zteResult == true) return
 
-        // 2) Fetch the web shell once; reuse for ZTE-HTML / Huawei hints.
+        // 3) Fetch the web shell once; reuse for ZTE-HTML / Huawei hints.
         val base = baseUrl(ip)
         val index = httpRequest("GET", "$base/index.html", null)
         val root = index ?: httpRequest("GET", "$base/", null)
@@ -444,7 +480,7 @@ class ModemSignalFetcher(context: Context) {
             return
         }
 
-        // 3) Huawei / Orbit monitoring API.
+        // 4) Huawei / Orbit monitoring API.
         val huawei = runCatching { queryHuawei(ip) }.getOrNull()
         if (huawei == true) return
 
@@ -464,7 +500,7 @@ class ModemSignalFetcher(context: Context) {
             return
         }
 
-        // 4) Other CPE brands (TP-Link / Tenda / FiberHome / ...).
+        // 5) Other CPE brands (TP-Link / Tenda / FiberHome / ...).
         val otherBrand = detectOtherBrand(html, server)
         if (otherBrand != null) {
             _state.update {
@@ -481,7 +517,7 @@ class ModemSignalFetcher(context: Context) {
             return
         }
 
-        // 5) Plain Wi-Fi gateway.
+        // 6) Plain Wi-Fi gateway.
         _state.update {
             it.copy(
                 brand = ModemBrand.WIFI_ONLY,
@@ -495,11 +531,266 @@ class ModemSignalFetcher(context: Context) {
         }
     }
 
+    // ------------------------------------------------- OpenWrt ubus (ZTE MC8501 primary)
+
+    /**
+     * Reads modem signal via OpenWrt JSON-RPC ubus:
+     *   POST http://<ip>/ubus/?t=<timestamp>
+     *   Content-Type: application/json
+     *   Cookie: webtoken=<session_id>
+     *   Body: [{"jsonrpc":"2.0","id":1,"method":"call",
+     *           params":["<session_id>","zte_nwinfo_api","nwinfo_get_netinfo",{}]}]
+     *
+     * Response is a JSON array; index 0 -> result[1] contains the netinfo fields.
+     *
+     * Returns true when data was successfully parsed and applied.
+     */
+    private suspend fun queryUbus(ip: String): Boolean {
+        val base = baseUrl(ip)
+        val url = "$base/ubus/?t=${System.currentTimeMillis()}"
+        // Fallback ke sesi publik jika webtoken cookie belum tersedia.
+        val sessionId = ubusSessionId ?: cookies["webtoken"] ?: cookies["WebToken"] ?: "00000000000000000000000000000000"
+
+        val params = buildUbusParams(sessionId)
+        val body = JSONArray()
+        val call = JSONObject()
+        call.put("jsonrpc", "2.0")
+        call.put("id", 1)
+        call.put("method", "call")
+        call.put("params", params)
+        body.put(call)
+
+        Log.d("DSIGNAL_UBUS", "url=$url sessionId=${sessionId.take(12)}")
+
+        val response = httpJsonRequest("POST", url, body.toString())
+        Log.d(
+            "DSIGNAL_UBUS",
+            "code=${response?.code ?: "-"} body=${response?.body?.take(300) ?: "(null)"}"
+        )
+
+        if (response == null || response.code != 200 || response.body.isNullOrBlank()) {
+            _state.update {
+                it.copy(lastHttpInfo = "Ubus: kosong / ${httpCodeWithLocation(response?.code, response?.location)}")
+            }
+            return false
+        }
+
+        val bodyText = response.body
+
+        // Cek JSON-RPC error code (result[0] != 0 berarti access denied / session expired).
+        val rpcErrorCode = try {
+            val arr = JSONArray(bodyText)
+            if (arr.length() > 0) {
+                val first = arr.getJSONObject(0)
+                if (first.has("result")) {
+                    val result = first.getJSONArray("result")
+                    if (result.length() > 0) result.getInt(0) else -1
+                } else if (first.has("error")) {
+                    first.getJSONObject("error").getInt("code")
+                } else -1
+            } else -1
+        } catch (e: Exception) {
+            -1
+        }
+
+        if (rpcErrorCode != 0 && rpcErrorCode != -1) {
+            _state.update {
+                it.copy(
+                    lastHttpInfo = "Ubus: error code=$rpcErrorCode — login ulang via ModemWebAuthSheet",
+                    status = ModemConnStatus.GUEST,
+                )
+            }
+            return false
+        }
+
+        // Cek session expired / access denied dalam teks body.
+        if (bodyText.contains("session expired", ignoreCase = true) ||
+            bodyText.contains("access denied", ignoreCase = true) ||
+            bodyText.contains("code\":4", ignoreCase = true)
+        ) {
+            _state.update {
+                it.copy(
+                    lastHttpInfo = "Ubus: sesi habis / ditolak — login ulang via ModemWebAuthSheet",
+                    status = ModemConnStatus.GUEST,
+                )
+            }
+            return false
+        }
+
+        val map = parseUbusResponse(bodyText) ?: return false
+        applyUbusMap(ip = ip, resultMap = map, debugInfo = "Ubus: OK (HTTP 200, ${map.size} field)")
+        return true
+    }
+
+    /** Builds the ubus params array with the active session ID. */
+    private fun buildUbusParams(sessionId: String): JSONArray {
+        val params = JSONArray()
+        params.put(sessionId)
+        params.put("zte_nwinfo_api")
+        params.put("nwinfo_get_netinfo")
+        params.put(JSONObject())
+        return params
+    }
+
+    /**
+     * Parses the ubus JSON-RPC response array.
+     * Returns the inner result map (index 0 -> result[1]) or null if unparseable.
+     */
+    private fun parseUbusResponse(body: String): Map<String, String>? {
+        return try {
+            val arr = JSONArray(body)
+            if (arr.length() == 0) return null
+            val first = arr.getJSONObject(0)
+            if (!first.has("result")) return null
+            val result = first.getJSONArray("result")
+            if (result.length() < 2) return null
+            val inner = result.getJSONObject(1)
+            val out = HashMap<String, String>()
+            val keys = inner.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = inner.opt(k)
+                out[k] = v?.toString().orEmpty()
+            }
+            out
+        } catch (e: Exception) {
+            Log.d("DSIGNAL_UBUS", "parse error: ${e.message}")
+            null
+        }
+    }
+
+    /** Applies ubus netinfo fields to ModemState. Prioritises nr5g_* for 5G, falls back to lte_*. */
+    private fun applyUbusMap(
+        ip: String,
+        resultMap: Map<String, String>,
+        debugInfo: String? = null,
+    ) {
+        fun stripUnit(v: String?): String? = v?.trim()?.let {
+            it.replace(Regex("(?i)\\s*(dBm|dB|MHz|GHz)\\s*$"), "")
+        }?.takeIf { it.isNotBlank() && it != "null" && it != "-" && it != "N/A" }
+
+        fun num(key: String): Float? = stripUnit(resultMap[key])?.toFloatOrNull()
+        fun text(key: String): String? = stripUnit(resultMap[key])
+
+        // Determine network type from ubus response.
+        val netType = text("network_type") ?: resultMap["network_type"]
+
+        // 5G prioritised when network_type is 5G or nr5g_rsrp valid (!= "0" and non-blank).
+        val is5G = netType?.uppercase()?.contains("5G") == true ||
+            (num("nr5g_rsrp") != null && num("nr5g_rsrp") != 0f)
+
+        val rsrp = if (is5G) num("nr5g_rsrp") ?: num("lte_rsrp") else num("lte_rsrp") ?: num("nr5g_rsrp")
+        val rsrq = if (is5G) num("nr5g_rsrq") ?: num("lte_rsrq") else num("lte_rsrq") ?: num("nr5g_rsrq")
+        val sinr = if (is5G) num("nr5g_snr") ?: num("lte_snr") else num("lte_snr") ?: num("nr5g_snr")
+        val rssi = if (is5G) num("nr5g_rssi") ?: num("lte_rssi") else num("lte_rssi") ?: num("nr5g_rssi")
+
+        val cellId = text("nr5g_cell_id") ?: text("lte_cell_id") ?: text("cell_id")
+        val pci = text("nr5g_pci") ?: text("lte_pci") ?: text("pci")
+        val band = text("nr5g_action_band") ?: text("lte_ca_pcell_band") ?: text("lte_band")
+        val earfcn = text("nr5g_action_channel")?.let {
+            // NR channel — store as NR-ARFCN in earfcn field for UI compatibility.
+            it
+        } ?: text("lte_ca_pcell_freq") ?: text("earfcn")
+        val tac = text("tac")
+
+        // Calculate eNB/gNB from Cell ID if modem does not provide it directly.
+        // LTE: eNB = Cell ID shr 8
+        // 5G NR: gNB = Cell ID shr 14
+        val calculatedEnodebId: String? = if (resultMap["enodeb_id"]?.isNotBlank() == true) {
+            resultMap["enodeb_id"]?.clean()
+        } else {
+            val cid = cellId?.clean()
+            if (cid != null) {
+                val cidLong = cid.toLongOrNull()
+                if (cidLong != null) {
+                    if (is5G) {
+                        (cidLong shr 14).toString()
+                    } else {
+                        (cidLong shr 8).toString()
+                    }
+                } else null
+            } else null
+        }
+
+        val loggedIn = _state.value.status == ModemConnStatus.LOGGED_IN
+
+        // Log raw operator value from ubus response for diagnosis of truncation.
+        val rawOperator = resultMap["network_provider"]
+        Log.d("DSIGNAL_UBUS", "raw operator from ubus: '${rawOperator ?: "(null)"}'")
+
+        // Normalisasi nama operator jika ubus mengembalikan "MyRepubli" (kurang huruf 'c').
+        val normalizedOperator = rawOperator?.let { op ->
+            when {
+                op.equals("MyRepubli", ignoreCase = true) -> "MyRepublic"
+                else -> op
+            }
+        }?.takeIf { v -> v.isNotBlank() && v != "null" }
+
+        _state.update {
+            it.copy(
+                brand = ModemBrand.ZTE,
+                brandName = null,
+                activeIp = ip,
+                status = if (loggedIn) ModemConnStatus.LOGGED_IN else ModemConnStatus.GUEST,
+                message = null,
+                lastHttpInfo = debugInfo ?: it.lastHttpInfo,
+                updatedAt = System.currentTimeMillis(),
+                signalBar = resultMap["signalbar"]?.toIntOrNull() ?: it.signalBar,
+                networkType = if (is5G) "5G NR" else netType ?: it.networkType,
+                operator = normalizedOperator ?: it.operator,
+                signalDbm = rsrp?.roundToInt() ?: rssi?.toInt() ?: it.signalDbm,
+                rssi = rssi?.toInt()?.toFloat() ?: it.rssi,
+                rsrp = rsrp ?: it.rsrp,
+                rsrq = rsrq ?: it.rsrq,
+                sinr = sinr ?: it.sinr,
+                lteRsrp = num("lte_rsrp") ?: it.lteRsrp,
+                nrRsrp = num("nr5g_rsrp") ?: it.nrRsrp,
+                cellId = cellId?.clean() ?: it.cellId,
+                lteCellId = text("lte_cell_id")?.clean() ?: it.lteCellId,
+                nrCellId = text("nr5g_cell_id")?.clean() ?: it.nrCellId,
+                pci = pci?.clean() ?: it.pci,
+                ltePci = text("lte_pci")?.clean() ?: it.ltePci,
+                nrPci = text("nr5g_pci")?.clean() ?: it.nrPci,
+                enodebId = calculatedEnodebId ?: it.enodebId,
+                lteBand = text("lte_band")?.clean() ?: it.lteBand,
+                nrBand = text("nr5g_action_band")?.clean() ?: it.nrBand,
+                earfcn = earfcn?.clean() ?: it.earfcn,
+                arfcn = resultMap["arfcn"]?.clean() ?: it.arfcn,
+                tac = tac?.clean() ?: it.tac,
+                ubusSessionId = ubusSessionId,
+            )
+        }
+    }
+
+    // ------------------------------------------------- ZTE legacy goform
+
     /** Returns true when a ZTE JSON payload or HTML fallback was parsed and applied. */
     private suspend fun queryZte(ip: String): Boolean {
         val base = baseUrl(ip)
         val url = "$base/goform/goform_get_cmd_process?isTest=false&cmd=$ZTE_CMD&multi_data=1"
         var response = httpRequest("GET", url, null)
+
+        // Log raw response for diagnosis when login sukses tapi metrik masih kosong.
+        Log.d(
+            "DSIGNAL_ZTE",
+            "url=$url code=${response?.code ?: "-"} body=${response?.body?.take(200) ?: "(null)"}"
+        )
+
+        // ZTE MC8501 sering mengembalikan 307 redirect untuk memaksa sesi.
+        // Ikuti Location header agar mencapai endpoint data asli.
+        if (response?.code == 307 && response.location != null) {
+            val redirectUrl = resolveRedirectUrl(base, response.location)
+            Log.d(
+                "DSIGNAL_ZTE",
+                "redirect url=$redirectUrl"
+            )
+            response = httpRequest("GET", redirectUrl, null)
+            Log.d(
+                "DSIGNAL_ZTE",
+                "redirect url=$redirectUrl code=${response?.code ?: "-"} body=${response?.body?.take(200) ?: "(null)"}"
+            )
+        }
+
         var map = response?.body?.let { parseZteCommands(it) }
 
         // Expired / missing session with a stored password -> one auto re-login retry.
@@ -509,6 +800,10 @@ class ModemSignalFetcher(context: Context) {
                 val relogged = runCatching { loginZte(ip, password) }.getOrDefault(false)
                 if (relogged) {
                     response = httpRequest("GET", url, null)
+                    Log.d(
+                        "DSIGNAL_ZTE",
+                        "relogin url=$url code=${response?.code ?: "-"} body=${response?.body?.take(200) ?: "(null)"}"
+                    )
                     map = response?.body?.let { parseZteCommands(it) }
                 }
             }
@@ -539,7 +834,7 @@ class ModemSignalFetcher(context: Context) {
                 return true
             }
             _state.update {
-                it.copy(lastHttpInfo = "JSON: kosong / HTTP ${response?.code ?: "-"} · cek login modem")
+                it.copy(lastHttpInfo = "JSON: kosong / ${httpCodeWithLocation(response?.code, response?.location)} · cek login modem")
             }
             return false
         }
@@ -557,18 +852,79 @@ class ModemSignalFetcher(context: Context) {
         m: Map<String, String>,
         debugInfo: String? = null,
     ) {
-        fun num(key: String): Float? = m[key]?.trim()
-            ?.takeIf { it.isNotBlank() && it != "null" && it != "-" }
-            ?.toFloatOrNull()
+        // Strip satuan (dBm, dB, MHz, GHz) agar "-98 dBm" tetap terbaca sebagai angka -98.
+        fun stripUnit(v: String?): String? = v?.trim()?.let {
+            it.replace(Regex("(?i)\\s*(dBm|dB|MHz|GHz)\\s*$"), "")
+        }?.takeIf { it.isNotBlank() && it != "null" && it != "-" && it != "N/A" }
 
+        fun num(key: String): Float? = stripUnit(m[key])?.toFloatOrNull()
+
+        fun text(key: String): String? = stripUnit(m[key])
+
+        // 5G values diprioritaskan saat field LTE kosong / "--" / "N/A".
+        val z5gRsrp = num("Z5g_rsrp") ?: num("z5g_rsrp")
+        val nr5gRsrp = num("nr5g_rsrp")
         val lteRsrp = num("lte_rsrp") ?: num("rsrp")
-        val nrRsrp = num("nr_rsrp")
-        val rsrp = num("rsrp") ?: lteRsrp ?: nrRsrp
-        val rssi = num("rssi")
-        val primary = nrRsrp ?: lteRsrp ?: rsrp ?: rssi
+        val rsrp = z5gRsrp ?: nr5gRsrp ?: lteRsrp
+
+        val z5gRsrq = num("Z5g_rsrq") ?: num("z5g_rsrq")
+        val nr5gRsrq = num("nr5g_rsrq")
+        val lteRsrq = num("lte_rsrq") ?: num("rsrq")
+        val rsrq = z5gRsrq ?: nr5gRsrq ?: lteRsrq
+
+        val z5gSinr = num("Z5g_SINR") ?: num("z5g_sinr")
+        val nr5gSinr = num("nr5g_snr")
+        val lteSinr = num("lte_snr") ?: num("sinr")
+        val sinr = z5gSinr ?: nr5gSinr ?: lteSinr
+
+        val lteRssi = num("lte_rssi") ?: num("rssi")
+        val rssi = lteRssi
+
+        // Cell ID / PCI / Band / EARFCN: 5G dulu, baru LTE.
+        val cellId = text("Z5g_CELL_ID") ?: text("z5g_cell_id") ?: text("nr5g_cell_id")
+            ?: text("cell_id") ?: text("lte_cell_id")
+        val pci = text("Z5g_PCI") ?: text("z5g_pci") ?: text("nr5g_pci")
+            ?: text("lte_pci") ?: text("pci")
+        val band = text("Z5g_band") ?: text("z5g_band") ?: text("nr5g_action_band")
+            ?: text("nr_ca_pcell_band") ?: text("lte_ca_pcell_band") ?: text("lte_band")
+        val earfcn = text("Z5g_dlEarfcn") ?: text("z5g_dl_earfcn") ?: text("nr5g_dl_earfcn")
+            ?: text("lte_ca_pcell_freq") ?: text("lte_earfcn") ?: text("earfcn")
+        val tac = text("tac")
+
+        // Determine if 5G for eNB/gNB calculation from goform JSON.
+        val is5GZte = z5gRsrp != null || nr5gRsrp != null || m["network_type"]?.uppercase()?.contains("5G") == true
+
+        // Calculate eNB/gNB from Cell ID if modem does not provide it directly.
+        // LTE: eNB = Cell ID shr 8
+        // 5G NR: gNB = Cell ID shr 14
+        val calculatedEnodebIdZte: String? = if (text("enodeb_id")?.isNotBlank() == true) {
+            text("enodeb_id")?.clean()
+        } else {
+            val cid = cellId?.clean()
+            if (cid != null) {
+                val cidLong = cid.toLongOrNull()
+                if (cidLong != null) {
+                    if (is5GZte) {
+                        (cidLong shr 14).toString()
+                    } else {
+                        (cidLong shr 8).toString()
+                    }
+                } else null
+            } else null
+        }
 
         val loggedIn = _state.value.status == ModemConnStatus.LOGGED_IN ||
             m["loginfo"]?.contains("ok", ignoreCase = true) == true
+
+        // Raw JSON log: jika login sukses tapi rsrp/cell_id masih kosong, tampilkan
+        // 120 karakter pertama ke Logcat dan lastHttpInfo untuk verifikasi.
+        var finalHttpInfo = debugInfo ?: _state.value.lastHttpInfo
+        if (loggedIn && rsrp == null && cellId == null) {
+            val raw = m.entries.take(12).joinToString(", ") { "${it.key}=${it.value}" }
+            val snippet = "Raw: {$raw}".take(120)
+            Log.d("DSIGNAL_ZTE", snippet)
+            finalHttpInfo = "$finalHttpInfo · $snippet"
+        }
 
         _state.update {
             it.copy(
@@ -577,32 +933,35 @@ class ModemSignalFetcher(context: Context) {
                 activeIp = ip,
                 status = if (loggedIn) ModemConnStatus.LOGGED_IN else ModemConnStatus.GUEST,
                 message = null,
-                lastHttpInfo = debugInfo ?: it.lastHttpInfo,
+                lastHttpInfo = finalHttpInfo,
                 updatedAt = System.currentTimeMillis(),
-                signalBar = m["signalbar"]?.toIntOrNull() ?: it.signalBar,
+                signalBar = m["signalbar"]?.toIntOrNull()
+                    ?: m["network_signalbar"]?.toIntOrNull() ?: it.signalBar,
                 networkType = m["network_type"]?.takeIf { v -> v.isNotBlank() && v != "null" }
-                    ?: it.networkType,
+                    ?: m["rmcc"]?.let { "5G (MCC $it)" } ?: it.networkType,
                 operator = m["network_provider"]?.takeIf { v -> v.isNotBlank() && v != "null" }
                     ?: it.operator,
-                signalDbm = primary?.roundToInt() ?: it.signalDbm,
-                rssi = rssi ?: it.rssi,
+                // Hero dBm: prioritas RSRP, lalu RSSI.
+                signalDbm = rsrp?.roundToInt() ?: rssi?.toInt() ?: it.signalDbm,
+                rssi = rssi?.toInt()?.toFloat() ?: it.rssi,
                 rsrp = rsrp ?: it.rsrp,
-                rsrq = num("rsrq") ?: it.rsrq,
-                sinr = num("sinr") ?: it.sinr,
+                rsrq = rsrq ?: it.rsrq,
+                sinr = sinr ?: it.sinr,
                 lteRsrp = lteRsrp ?: it.lteRsrp,
-                nrRsrp = nrRsrp ?: it.nrRsrp,
-                cellId = m["cell_id"]?.clean() ?: it.cellId,
-                lteCellId = m["lte_cell_id"]?.clean() ?: it.lteCellId,
-                nrCellId = m["nr_cell_id"]?.clean() ?: it.nrCellId,
-                pci = m["pci"]?.clean() ?: it.pci,
-                ltePci = m["lte_pci"]?.clean() ?: it.ltePci,
-                nrPci = m["nr_pci"]?.clean() ?: it.nrPci,
-                enodebId = m["enodeb_id"]?.clean() ?: it.enodebId,
-                lteBand = m["lte_band"]?.clean() ?: it.lteBand,
-                nrBand = m["nr_band"]?.clean() ?: it.nrBand,
-                earfcn = m["earfcn"]?.clean() ?: it.earfcn,
-                arfcn = m["arfcn"]?.clean() ?: it.arfcn,
-                tac = m["tac"]?.clean() ?: it.tac,
+                nrRsrp = nr5gRsrp ?: it.nrRsrp,
+                cellId = cellId?.clean() ?: it.cellId,
+                lteCellId = text("lte_cell_id")?.clean() ?: it.lteCellId,
+                nrCellId = text("nr5g_cell_id")?.clean() ?: it.nrCellId,
+                pci = pci?.clean() ?: it.pci,
+                ltePci = text("lte_pci")?.clean() ?: it.ltePci,
+                nrPci = text("nr5g_pci")?.clean() ?: it.nrPci,
+                enodebId = calculatedEnodebIdZte ?: it.enodebId,
+                lteBand = text("lte_band")?.clean() ?: it.lteBand,
+                nrBand = text("nr5g_action_band")?.clean() ?: text("nr_ca_pcell_band")?.clean()
+                    ?: it.nrBand,
+                earfcn = earfcn?.clean() ?: it.earfcn,
+                arfcn = text("arfcn")?.clean() ?: it.arfcn,
+                tac = tac?.clean() ?: it.tac,
             )
         }
     }
@@ -733,14 +1092,14 @@ class ModemSignalFetcher(context: Context) {
                 formBody = "isTest=false&goformId=LOGIN&password=$hashed",
             )
             if (second != null && acceptZteLogin(second, ip, "LD/SHA256")) return true
-            val snippet = shortBody(second?.body, second?.code ?: 0)
+            val snippet = shortBody(second?.body, second?.code ?: 0, second?.location)
             _state.update {
                 it.copy(lastHttpInfo = "Auth: LD/SHA256 gagal · $snippet")
             }
             return false
         }
 
-        val snippet = shortBody(first.body, first.code)
+        val snippet = shortBody(first.body, first.code, first.location)
         _state.update {
             it.copy(lastHttpInfo = "Auth: Base64 gagal · $snippet (LD tidak tersedia)")
         }
@@ -748,9 +1107,19 @@ class ModemSignalFetcher(context: Context) {
     }
 
     /** Extracts a short, single-line raw response snippet for the login debug line. */
-    private fun shortBody(body: String?, code: Int): String {
+    private fun shortBody(body: String?, code: Int, location: String? = null): String {
         val clean = body?.trim()?.replace(Regex("\\s+"), " ")?.take(80).orEmpty()
-        return "HTTP $code${if (clean.isNotEmpty()) ": $clean" else ""}"
+        val redirectCodes = listOf(301, 302, 303, 307, 308)
+        val loc = location?.takeIf { redirectCodes.contains(code) }
+        return "HTTP $code${if (clean.isNotEmpty()) ": $clean" else ""}${if (loc != null) " -> $loc" else ""}"
+    }
+
+    /** Format kode HTTP dengan Location header bila terjadi redirect (3xx). */
+    private fun httpCodeWithLocation(code: Int?, location: String?): String {
+        val c = code ?: "-"
+        val redirectCodes = listOf(301, 302, 303, 307, 308)
+        val loc = location?.takeIf { redirectCodes.contains(c) }
+        return if (loc != null) "HTTP $c -> $loc" else "HTTP $c"
     }
 
     /**
@@ -768,11 +1137,9 @@ class ModemSignalFetcher(context: Context) {
         _state.update {
             it.copy(
                 lastHttpInfo = if (success) {
-                    "Auth: $scheme sukses · ${shortBody(result.body, result.code)}"
+                    "Auth: $scheme sukses · ${shortBody(result.body, result.code, result.location)}"
                 } else {
-                    "Auth: $scheme · ${shortBody(result.body, result.code)}${
-                        if (redirected) " (loginfo belum ok)" else ""
-                    }"
+                    "Auth: $scheme · ${shortBody(result.body, result.code, result.location)}${if (redirected) " (loginfo belum ok)" else ""}"
                 },
             )
         }
@@ -808,6 +1175,49 @@ class ModemSignalFetcher(context: Context) {
         val server: String,
         val location: String? = null,
     )
+
+    /** Sends a JSON body with Content-Type: application/json. Used by ubus. */
+    private fun httpJsonRequest(method: String, urlStr: String, jsonBody: String): HttpResult? {
+        val origin = originOf(urlStr)
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
+                requestMethod = method
+                instanceFollowRedirects = false
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android; dSignal) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
+                )
+                setRequestProperty("Referer", "$origin/index.html")
+                setRequestProperty("Origin", origin)
+                setRequestProperty("X-Requested-With", "XMLHttpRequest")
+                val cookieHeader = buildCookieHeader()
+                if (cookieHeader != null) setRequestProperty("Cookie", cookieHeader)
+                if (method == "POST") {
+                    doOutput = true
+                    outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
+                }
+            }
+            val code = conn.responseCode
+            captureCookies(conn)
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.use { it.readBytes() }?.toString(Charsets.UTF_8)
+            HttpResult(
+                code = code,
+                body = body,
+                server = conn.getHeaderField("Server").orEmpty(),
+                location = conn.getHeaderField("Location"),
+            )
+        } catch (_: Throwable) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
 
     private fun httpRequest(method: String, urlStr: String, formBody: String?): HttpResult? {
         val origin = originOf(urlStr)
@@ -864,6 +1274,17 @@ class ModemSignalFetcher(context: Context) {
             urlStr.substringBefore('/')
         }
         return "http://$authority"
+    }
+
+    /** Resolves a possibly-relative redirect Location to an absolute URL under [base]. */
+    private fun resolveRedirectUrl(base: String, location: String): String {
+        return if (location.startsWith("http://") || location.startsWith("https://")) {
+            location
+        } else if (location.startsWith("/")) {
+            "$base$location"
+        } else {
+            "$base/$location"
+        }
     }
 
     private fun captureCookies(conn: HttpURLConnection) {
@@ -1031,10 +1452,16 @@ class ModemSignalFetcher(context: Context) {
         private const val AUTO_REFRESH_MS = 6000L
 
         private val ZTE_KEYS = listOf(
-            "signalbar", "network_type", "rssi", "rsrp", "rsrq", "sinr",
-            "lte_rsrp", "nr_rsrp", "cell_id", "lte_cell_id", "nr_cell_id",
+            "signalbar", "network_signalbar", "network_type", "rssi", "rsrp", "rsrq", "sinr",
+            "lte_rsrp", "lte_rsrq", "lte_snr", "lte_rssi", "lte_ca_pcell_band", "lte_ca_pcell_freq",
+            "lte_pci", "lte_cell_id", "nr_rsrp", "nr5g_rsrp", "nr5g_rsrq", "nr5g_snr",
+            "nr5g_cell_id", "nr5g_pci", "nr5g_action_band", "nr_ca_pcell_band",
+            "cell_id", "lte_cell_id", "nr_cell_id",
             "lte_pci", "nr_pci", "enodeb_id", "lte_band", "nr_band",
             "earfcn", "arfcn", "tac", "network_provider",
+            "Z5g_rsrp", "Z5g_rsrq", "Z5g_SINR", "Z5g_CELL_ID", "Z5g_dlEarfcn", "Z5g_band",
+            "Z5g_PCI",
+            "rmcc", "rmnc", "wan_ipaddr",
         )
         private val ZTE_CMD = ZTE_KEYS.joinToString(",")
     }

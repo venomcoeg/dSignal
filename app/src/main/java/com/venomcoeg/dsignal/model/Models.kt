@@ -214,6 +214,9 @@ data class ModemState(
     val lastHttpInfo: String? = null,
     val updatedAt: Long = 0L,
 
+    /** OpenWrt ubus session ID (from webtoken cookie / ubus login). */
+    val ubusSessionId: String? = null,
+
     // ---- Radio / BTS facts (modem -> tower) ----
     val signalBar: Int? = null,
     val networkType: String? = null,

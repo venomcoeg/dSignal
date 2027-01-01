@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -22,7 +23,9 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.NetworkPing
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.VpnKey
@@ -40,6 +43,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,7 +62,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.venomcoeg.dsignal.data.ModemSignalFetcher
 import com.venomcoeg.dsignal.data.ModemWebIngestResult
+import com.venomcoeg.dsignal.data.PingMonitor
 import com.venomcoeg.dsignal.model.MetricKind
 import com.venomcoeg.dsignal.model.ModemBrand
 import com.venomcoeg.dsignal.model.ModemConnStatus
@@ -143,7 +150,12 @@ fun ModemTab(
     }
 
     Box(modifier = modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             ModemControlCard(
                 ip = ipDraft,
                 onIpChange = { ipDraft = it },
@@ -152,6 +164,9 @@ fun ModemTab(
                 onLoginClick = { showLogin = true },
                 onBrowserLogin = { showWebBrowser = true },
             )
+
+            // ------------------------------------------------- Auto Ping Card
+            ModemPingCard(modem = modem)
 
             ModemHeroCard(modem = modem)
             ModemMetricGrid(modem = modem)
@@ -162,6 +177,14 @@ fun ModemTab(
                 speedTest = speedTest,
                 onSpeedTest = onSpeedTest,
             )
+        }
+
+        // Start / stop ping polling together with this composable's lifetime.
+        DisposableEffect(Unit) {
+            PingMonitor.start()
+            onDispose {
+                PingMonitor.stop()
+            }
         }
 
         if (showLogin) {
@@ -271,6 +294,7 @@ private fun ModemControlCard(
                 },
                 leadingIcon = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        Spacer(modifier = Modifier.width(10.dp))
                         if (brandBadge != null) {
                             ModemBrandChip(label = brandBadge.first, accent = brandBadge.second)
                             Spacer(modifier = Modifier.width(8.dp))
@@ -491,39 +515,41 @@ private fun ModemHeroCard(modem: ModemState) {
 
     GlassCard {
         Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                SignalBars(level = barLevel, barColor = quality.color)
-                Spacer(modifier = Modifier.width(16.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Text(
-                            text = modem.signalDbm?.toString() ?: "--",
-                            style = MaterialTheme.typography.headlineLarge,
-                            color = modem.signalDbm?.let { quality.color } ?: TextSecondary,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = "dBm",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary,
-                            modifier = Modifier.padding(bottom = 5.dp),
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(2.dp))
+            // Baris 1: ikon bar sinyal + angka dBm (kiri) | badge Excellent + 5G NR (kanan, rata kanan)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    SignalBars(level = barLevel, barColor = quality.color)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = modem.signalDbm?.toString() ?: "--",
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = modem.signalDbm?.let { quality.color } ?: TextSecondary,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = "dBm",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary,
+                        modifier = Modifier.padding(bottom = 5.dp),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+
+                Column(horizontalAlignment = Alignment.End) {
                     Pill(
                         text = quality.label,
                         foreground = quality.color,
                         background = quality.color.copy(alpha = 0.14f),
                     )
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    ModemBtsBadge(provider = modem.operator)
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = modem.networkType ?: "Jaringan --",
                         style = MaterialTheme.typography.titleSmall,
@@ -533,6 +559,16 @@ private fun ModemHeroCard(modem: ModemState) {
                         softWrap = false,
                     )
                 }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Baris 2: BTS • MyRepublic (kiri)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ModemBtsBadge(provider = modem.operator)
             }
 
             Spacer(modifier = Modifier.height(14.dp))
@@ -548,8 +584,10 @@ private fun ModemHeroCard(modem: ModemState) {
 
             Spacer(modifier = Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val netType = modem.networkType ?: ""
+                val is5G = netType.uppercase().contains("5G")
                 Pill(
-                    text = "EARFCN ${modem.displayEarfcn ?: "-"}",
+                    text = "${if (is5G) "NR-ARFCN" else "EARFCN"} ${modem.displayEarfcn ?: "-"}",
                     foreground = TextSecondary,
                     background = TrackDark,
                 )
@@ -568,10 +606,12 @@ private fun ModemBtsBadge(provider: String?) {
     val text = "BTS • ${provider?.takeIf { it.isNotBlank() } ?: "-"}"
     Box(
         modifier = Modifier
-            .widthIn(max = 170.dp)
+            // Tidak ada batasan lebar maksimum agar nama operator panjang
+            // (mis. "MyRepublic") tidak terpotong di sisi kanan.
+            .fillMaxWidth()
             .clip(RoundedCornerShape(999.dp))
             .background(AccentCyan.copy(alpha = 0.14f))
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .padding(horizontal = 12.dp, vertical = 4.dp),
     ) {
         Text(
             text = text,
@@ -718,6 +758,58 @@ private fun ModemHintCard(text: String) {
     }
 }
 
+// ---------------------------------------------------------------- Auto Ping Card
+
+@Composable
+private fun ModemPingCard(modem: ModemState) {
+    val ping by PingMonitor.state.collectAsStateWithLifecycle()
+
+    GlassCard {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column {
+                    Text(
+                        text = "Ping",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Text(
+                        text = "Auto (${ping.host})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = ping.label,
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = ping.color,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Text(
+                        text = ping.badgeLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ping.color,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------- login dialog
 
 @Composable
@@ -840,7 +932,7 @@ private fun ModemLoginDialog(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Hapus Password",
+                        text = "Hapus",
                         color = BadRed,
                         style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
@@ -852,14 +944,14 @@ private fun ModemLoginDialog(
                     onClick = { if (password.isNotBlank()) onSubmit(password) },
                     enabled = !isLoading && password.isNotBlank(),
                     shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = AccentCyan,
                         contentColor = OnAccentDark,
                         disabledContainerColor = TrackDark,
                         disabledContentColor = TextSecondary,
                     ),
-                    modifier = Modifier.weight(1.2f),
+                    modifier = Modifier.weight(1f),
                 ) {
                     if (isLoading) {
                         CircularProgressIndicator(
@@ -869,8 +961,8 @@ private fun ModemLoginDialog(
                         )
                     } else {
                         Text(
-                            text = "Simpan & Login",
-                            style = MaterialTheme.typography.labelLarge,
+                            text = "Login",
+                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
                             maxLines = 1,
                             softWrap = false,
                         )

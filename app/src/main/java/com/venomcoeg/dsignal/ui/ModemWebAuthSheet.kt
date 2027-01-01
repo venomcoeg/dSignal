@@ -4,10 +4,16 @@ import android.net.Uri
 import android.net.http.SslError
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
+import android.view.View
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -108,7 +114,9 @@ fun ModemWebAuthSheet(
     val host = remember(initialIp) {
         ModemSignalFetcher.normalizeHost(initialIp) ?: DEFAULT_WEB_HOST
     }
-    val targetUrl = remember(host) { "http://$host/index.html" }
+    // Load the ZTE login page directly (#login fragment) so the password field
+    // and signal strength are visible without an extra redirect.
+    val targetUrl = remember(host) { "http://$host/index.html#login" }
 
     // Plain array ref: the WebView is created once by the AndroidView factory and
     // must not trigger snapshot-state writes during view construction.
@@ -167,6 +175,7 @@ fun ModemWebAuthSheet(
                 statusText = "Mengambil cookie sesi & data BTS…"
 
                 // Step 1: copy the WebView cookie jar into the native fetcher.
+                CookieManager.getInstance().flush()
                 runCatching { syncCookiesRef.value.invoke(collectCookieHeader(host)) }
 
                 // Step 2: read innerText + run the authenticated goform fetch.
@@ -185,24 +194,15 @@ fun ModemWebAuthSheet(
         }
     }
 
-    val modemChromeClient = remember {
-        object : WebChromeClient() {
-            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                progress = newProgress
-            }
-        }
-    }
-
     val modemWebViewClient = remember(host) {
         object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 progress = 100
                 statusTone = WebStatusTone.LOADING
-                statusText = "Halaman dimuat — membaca sesi & sinyal…"
-                // Auto-capture after every finished load; the post-login redirect
-                // lands here too, so the session is picked up without a button press.
-                capture(false)
+                statusText = "Halaman dimuat — siap untuk ambil sinyal."
+                // Jangan auto-read segera: tunggu user menekan "Ambil Sinyal & Tutup"
+                // agar halaman login/dashboard benar-benar selesai dirender dan cookie sesi tersimpan.
             }
 
             override fun onReceivedSslError(
@@ -223,6 +223,42 @@ fun ModemWebAuthSheet(
                 } else {
                     handler?.cancel()
                 }
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?,
+            ) {
+                val url = request?.url?.toString() ?: view?.url ?: "(unknown)"
+                val desc = error?.description?.toString() ?: "(no description)"
+                Log.d("DSIGNAL_WEB", "onReceivedError url=$url desc=$desc")
+            }
+
+            override fun onReceivedHttpError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                response: WebResourceResponse?,
+            ) {
+                val url = request?.url?.toString() ?: view?.url ?: "(unknown)"
+                val code = response?.statusCode ?: -1
+                val mime = response?.mimeType ?: "(no mime)"
+                Log.d("DSIGNAL_WEB", "onReceivedHttpError url=$url code=$code mime=$mime")
+            }
+
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?,
+            ): Boolean {
+                val url = request?.url?.toString() ?: view?.url ?: ""
+                val hostOnly = runCatching { Uri.parse(url).host }.getOrNull()
+                    ?: url.substringAfter("://", url).substringBefore('/').substringBefore(':')
+                // Izinkan redirect 307/302 ke dalam LAN host agar sesi login ZTE tetap aliran.
+                if (isLocalLanHost(hostOnly)) {
+                    return false
+                }
+                Log.d("DSIGNAL_WEB", "shouldOverrideUrlLoading blocked url=$url host=$hostOnly")
+                return true
             }
         }
     }
@@ -327,10 +363,7 @@ fun ModemWebAuthSheet(
                     }
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = statusText,
                         style = MaterialTheme.typography.labelSmall,
@@ -339,12 +372,21 @@ fun ModemWebAuthSheet(
                             WebStatusTone.ERROR -> BadRed
                             WebStatusTone.LOADING -> TextSecondary
                         },
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     IconButton(
-                        onClick = { webViewRef[0]?.reload() },
+                        onClick = {
+                            CookieManager.getInstance().flush()
+                            webViewRef[0]?.reload()
+                        },
                         modifier = Modifier.size(36.dp),
                     ) {
                         Icon(
@@ -395,6 +437,8 @@ fun ModemWebAuthSheet(
                     factory = { context ->
                         WebView(context).apply {
                             setBackgroundColor(android.graphics.Color.WHITE)
+                            // Hardware layer untuk render yang lebih stabil pada CPE lama.
+                            setLayerType(View.LAYER_TYPE_HARDWARE, null)
                             settings.apply {
                                 javaScriptEnabled = true
                                 domStorageEnabled = true
@@ -406,11 +450,26 @@ fun ModemWebAuthSheet(
                                 cacheMode = WebSettings.LOAD_DEFAULT
                                 // Local CPE pages sometimes mix http assets on https.
                                 mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                                // Hapus "; wv" dari UA agar halaman modem tidak mengira browser tidak didukung.
+                                userAgentString = "Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+                                javaScriptCanOpenWindowsAutomatically = true
+                                mediaPlaybackRequiresUserGesture = false
                             }
                             CookieManager.getInstance().setAcceptCookie(true)
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                             webViewClient = modemWebViewClient
-                            webChromeClient = modemChromeClient
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                    progress = newProgress
+                                }
+                                override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean {
+                                    Log.d(
+                                        "DSIGNAL_WEB",
+                                        "JS ${consoleMessage.message()} (line ${consoleMessage.lineNumber()}, source ${consoleMessage.sourceId()})"
+                                    )
+                                    return true
+                                }
+                            }
                             addJavascriptInterface(bridge, JS_BRIDGE_NAME)
                             webViewRef[0] = this
                             loadUrl(targetUrl)
