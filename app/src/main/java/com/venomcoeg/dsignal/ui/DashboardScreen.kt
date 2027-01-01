@@ -366,17 +366,16 @@ private fun HeaderSection(
     meterRunning: Boolean,
     onToggleMeter: (Boolean) -> Unit,
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        if (selectedTab == 0) {
-            // Tab Modem: operator / modem name, brand badge and active gateway IP.
-            Icon(
-                imageVector = Icons.Rounded.Wifi,
-                contentDescription = null,
-                tint = AccentCyan,
-                modifier = Modifier.size(30.dp),
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            horizontalAlignment = Alignment.Start,
+        ) {
+            if (selectedTab == 0) {
                 Text(
                     text = modemHeaderTitle(modem),
                     style = MaterialTheme.typography.titleLarge,
@@ -386,7 +385,16 @@ private fun HeaderSection(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Wifi,
+                        contentDescription = null,
+                        tint = AccentCyan,
+                        modifier = Modifier.size(18.dp),
+                    )
                     ModemHeaderBrandBadge(brand = modem.brand)
                     val ip = modem.activeIp
                     if (!ip.isNullOrBlank()) {
@@ -397,17 +405,7 @@ private fun HeaderSection(
                         )
                     }
                 }
-            }
-        } else {
-            // Tab Seluler: active SIM operator, network badge and PLMN.
-            Icon(
-                imageVector = Icons.Rounded.CellTower,
-                contentDescription = null,
-                tint = AccentCyan,
-                modifier = Modifier.size(30.dp),
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
+            } else {
                 Text(
                     text = snapshot.operatorName,
                     style = MaterialTheme.typography.titleLarge,
@@ -417,7 +415,16 @@ private fun HeaderSection(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CellTower,
+                        contentDescription = null,
+                        tint = AccentCyan,
+                        modifier = Modifier.size(18.dp),
+                    )
                     NetworkBadge(networkType = snapshot.networkType)
                     if (snapshot.wifi != null) {
                         Pill(
@@ -434,28 +441,22 @@ private fun HeaderSection(
                 }
             }
         }
-        Column(horizontalAlignment = Alignment.End) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             Text(
                 text = "Speed Bar",
-                style = MaterialTheme.typography.labelSmall,
-                color = TextSecondary,
+                color = Color(0xFFB0BEC5),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium
             )
-            Spacer(modifier = Modifier.height(2.dp))
             Switch(
                 checked = meterRunning,
-                onCheckedChange = onToggleMeter,
-                colors = SwitchDefaults.colors(
-                    checkedTrackColor = AccentCyan,
-                    checkedThumbColor = OnAccentDark,
-                    checkedBorderColor = AccentCyan,
-                    uncheckedTrackColor = TrackDark,
-                    uncheckedThumbColor = TextSecondary,
-                    uncheckedBorderColor = BorderDark,
-                ),
+                onCheckedChange = onToggleMeter
             )
         }
     }
-
 }
 
 private fun modemHeaderTitle(modem: ModemState): String {

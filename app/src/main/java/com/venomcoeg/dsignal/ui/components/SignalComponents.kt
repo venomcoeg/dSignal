@@ -157,6 +157,7 @@ fun RowScope.InfoTile(
     label: String,
     value: String?,
     weight: Float = 1f,
+    valueColor: Color = TextPrimary,
 ) {
     Column(
         modifier = Modifier
@@ -177,7 +178,7 @@ fun RowScope.InfoTile(
         Text(
             text = value ?: "--",
             fontSize = 12.sp,
-            color = if (value == null) TextSecondary else TextPrimary,
+            color = if (value == null) TextSecondary else valueColor,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             softWrap = false,

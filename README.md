@@ -11,7 +11,7 @@ dark cyber-tech theme. Package: `com.venomcoeg.dsignal`. Min SDK 26, target/comp
     <td><b>Tab Seluler</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/modem-5g.png" width="300" alt="dSignal Modem Tab"></td>
+    <td><img src="docs/screenshots/modem-5g-v105.png" width="300" alt="dSignal Modem Tab"></td>
     <td><img src="docs/screenshots/seluler-live.png" width="300" alt="dSignal Seluler Tab"></td>
   </tr>
 </table>
@@ -67,6 +67,14 @@ dark cyber-tech theme. Package: `com.venomcoeg.dsignal`. Min SDK 26, target/comp
   cropping.
 
 ## Changelog
+
+### v1.0.5 (versionCode 6)
+- Neon accent colouring on the **Ping** title (cyan) and the Modem hero metric values:
+  **Cell ID** (cyan), **PCI** (amber), **Band** (green), **eNB/gNB** (blue), and **TAC** (cyan).
+- Header layout polish: operator name (e.g. **MyRepublic**) fully left-aligned, the WiFi icon
+  sits directly beside the **ZTE** badge, and the **Speed Bar** label is horizontally aligned
+  with its Switch on the right side (single Speed Bar block, no duplicate).
+- Bumped `versionCode` to **6** and `versionName` to **1.0.5**.
 
 ### v1.0.4 (versionCode 5)
 - Added **Auto Ping** widget to the Modem tab (8.8.8.8 / 1.1.1.1 fallback, colour-coded quality).

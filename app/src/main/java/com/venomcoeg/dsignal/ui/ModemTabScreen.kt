@@ -78,6 +78,15 @@ import com.venomcoeg.dsignal.ui.components.InfoTile
 import com.venomcoeg.dsignal.ui.components.Pill
 import com.venomcoeg.dsignal.ui.components.SignalBars
 import com.venomcoeg.dsignal.ui.components.formatMetricValue
+import com.venomcoeg.dsignal.ui.theme.AccentCyan
+import com.venomcoeg.dsignal.ui.theme.EnbBlue
+import com.venomcoeg.dsignal.ui.theme.PciAmber
+import com.venomcoeg.dsignal.ui.theme.SignalGreen
+import com.venomcoeg.dsignal.ui.theme.TacCyan
+import com.venomcoeg.dsignal.ui.theme.TextPrimary
+import com.venomcoeg.dsignal.ui.theme.TextSecondary
+import com.venomcoeg.dsignal.ui.theme.TrackDark
+import com.venomcoeg.dsignal.ui.theme.WifiBlue
 import com.venomcoeg.dsignal.ui.components.qualityColor
 import com.venomcoeg.dsignal.ui.theme.AccentCyan
 import com.venomcoeg.dsignal.ui.theme.BadRed
@@ -576,10 +585,10 @@ private fun ModemHeroCard(modem: ModemState) {
             Spacer(modifier = Modifier.height(14.dp))
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                InfoTile(label = "Cell ID", value = modem.displayCellId, weight = 1.35f)
-                InfoTile(label = "PCI", value = modem.displayPci, weight = 0.7f)
-                InfoTile(label = "Band", value = modem.displayBand, weight = 0.85f)
-                InfoTile(label = "eNB/gNB", value = modem.enodebId, weight = 1.1f)
+                InfoTile(label = "Cell ID", value = modem.displayCellId, weight = 1.35f, valueColor = AccentCyan)
+                InfoTile(label = "PCI", value = modem.displayPci, weight = 0.7f, valueColor = PciAmber)
+                InfoTile(label = "Band", value = modem.displayBand, weight = 0.85f, valueColor = SignalGreen)
+                InfoTile(label = "eNB/gNB", value = modem.enodebId, weight = 1.1f, valueColor = EnbBlue)
             }
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -593,7 +602,7 @@ private fun ModemHeroCard(modem: ModemState) {
                 )
                 Pill(
                     text = "TAC ${modem.tac ?: "-"}",
-                    foreground = TextSecondary,
+                    foreground = TacCyan,
                     background = TrackDark,
                 )
             }
@@ -775,7 +784,7 @@ private fun ModemPingCard(modem: ModemState) {
                     Text(
                         text = "Ping",
                         style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary,
+                        color = AccentCyan,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         softWrap = false,
