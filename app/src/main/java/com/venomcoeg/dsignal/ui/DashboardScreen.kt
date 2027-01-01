@@ -50,6 +50,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.venomcoeg.dsignal.data.ModemWebIngestResult
 import com.venomcoeg.dsignal.model.MetricKind
 import com.venomcoeg.dsignal.model.ModemBrand
 import com.venomcoeg.dsignal.model.ModemState
@@ -98,6 +99,13 @@ fun DashboardScreen(
     onLoginModem: (String, String) -> Unit,
     onClearModemPassword: () -> Unit,
     onConsumeModemLoginEvent: () -> Unit,
+    onSyncModemWebCookies: (String?) -> Unit,
+    onIngestModemWebRead: (
+        ip: String,
+        cookieHeader: String?,
+        signalJson: String?,
+        pageText: String?,
+    ) -> ModemWebIngestResult,
     onOpenPhoneInfo: () -> Unit,
     onOpenLocationSettings: () -> Unit,
     modifier: Modifier = Modifier,
@@ -133,6 +141,8 @@ fun DashboardScreen(
                 onLogin = onLoginModem,
                 onClearPassword = onClearModemPassword,
                 onConsumeLoginEvent = onConsumeModemLoginEvent,
+                onSyncWebCookies = onSyncModemWebCookies,
+                onIngestWebRead = onIngestModemWebRead,
             )
 
             else -> CellularTab(

@@ -8,6 +8,7 @@ import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.venomcoeg.dsignal.data.ModemSignalFetcher
+import com.venomcoeg.dsignal.data.ModemWebIngestResult
 import com.venomcoeg.dsignal.data.SpeedTestRunner
 import com.venomcoeg.dsignal.model.ModemState
 import com.venomcoeg.dsignal.model.PhoneInfoData
@@ -137,6 +138,19 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
     /** Consume the one-shot login result event after the dialog handles it. */
     fun consumeModemLoginEvent() = modemFetcher.consumeLoginEvent()
+
+    /** Merge cookies captured by the integrated WebView into the fetcher session. */
+    fun syncModemWebCookies(cookieHeader: String?) =
+        modemFetcher.importWebViewCookies(cookieHeader)
+
+    /** Parse + apply the in-WebView goform fetch / page-text capture. */
+    fun ingestModemWebRead(
+        ip: String,
+        cookieHeader: String?,
+        signalJson: String?,
+        pageText: String?,
+    ): ModemWebIngestResult =
+        modemFetcher.ingestWebViewRead(ip, cookieHeader, signalJson, pageText)
 
     override fun onCleared() {
         super.onCleared()

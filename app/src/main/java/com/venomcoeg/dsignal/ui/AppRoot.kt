@@ -142,6 +142,8 @@ fun AppRoot() {
                         onLoginModem = viewModel::loginModem,
                         onClearModemPassword = viewModel::clearModemPassword,
                         onConsumeModemLoginEvent = viewModel::consumeModemLoginEvent,
+                        onSyncModemWebCookies = viewModel::syncModemWebCookies,
+                        onIngestModemWebRead = viewModel::ingestModemWebRead,
                         onOpenPhoneInfo = { showPhoneInfo = true },
                         onOpenLocationSettings = { viewModel.openLocationSettings(context) },
                     )

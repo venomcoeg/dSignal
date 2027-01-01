@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -57,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.venomcoeg.dsignal.data.ModemWebIngestResult
 import com.venomcoeg.dsignal.model.MetricKind
 import com.venomcoeg.dsignal.model.ModemBrand
 import com.venomcoeg.dsignal.model.ModemConnStatus
@@ -98,6 +100,13 @@ fun ModemTab(
     onLogin: (String, String) -> Unit,
     onClearPassword: () -> Unit,
     onConsumeLoginEvent: () -> Unit,
+    onSyncWebCookies: (String?) -> Unit,
+    onIngestWebRead: (
+        ip: String,
+        cookieHeader: String?,
+        signalJson: String?,
+        pageText: String?,
+    ) -> ModemWebIngestResult,
     modifier: Modifier = Modifier,
 ) {
     // Empty on first launch: only a user-saved / manually detected IP pre-fills
@@ -112,6 +121,13 @@ fun ModemTab(
 
     var showLogin by remember { mutableStateOf(false) }
     var loginError by remember { mutableStateOf<String?>(null) }
+    var showWebBrowser by remember { mutableStateOf(false) }
+
+    // IP handed to the WebView sheet: the live draft wins, then the active/saved
+    // gateway, with the MC8501 default as the final fallback.
+    val browserIp = ipDraft.ifBlank {
+        modem.activeIp ?: modem.savedIp ?: modem.gatewayIp ?: "192.168.0.1"
+    }
 
     LaunchedEffect(modem.loginEvent?.id) {
         val event = modem.loginEvent
@@ -134,6 +150,7 @@ fun ModemTab(
                 modem = modem,
                 onDetect = { onDetect(ipDraft) },
                 onLoginClick = { showLogin = true },
+                onBrowserLogin = { showWebBrowser = true },
             )
 
             ModemHeroCard(modem = modem)
@@ -162,6 +179,18 @@ fun ModemTab(
                     onClearPassword()
                     loginError = null
                 },
+                onBrowserLogin = { showWebBrowser = true },
+            )
+        }
+
+        // Integrated WebView fallback: real Chromium session for the ZTE 307/LD
+        // flow, cookies + BTS metrics are synced straight back into the fetcher.
+        if (showWebBrowser) {
+            ModemWebAuthSheet(
+                initialIp = browserIp,
+                onDismiss = { showWebBrowser = false },
+                onSyncCookies = onSyncWebCookies,
+                onIngest = onIngestWebRead,
             )
         }
     }
@@ -176,6 +205,7 @@ private fun ModemControlCard(
     modem: ModemState,
     onDetect: () -> Unit,
     onLoginClick: () -> Unit,
+    onBrowserLogin: () -> Unit,
 ) {
     var isFocused by remember { mutableStateOf(false) }
     val loggedIn = modem.status == ModemConnStatus.LOGGED_IN
@@ -367,7 +397,57 @@ private fun ModemControlCard(
                     )
                 }
             }
+
+            // Direct-login failure path: the compact HTTP/debug line followed by
+            // the integrated WebView fallback action (ZTE 307 / LD challenge).
+            if (loginFailed) {
+                if (!modem.lastHttpInfo.isNullOrBlank()) {
+                    Text(
+                        text = modem.lastHttpInfo,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AccentCyan.copy(alpha = 0.85f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                BrowserLoginAction(onClick = onBrowserLogin)
+            }
         }
+    }
+}
+
+/** Compact "Login via Browser" entry shared by the control card and login dialog. */
+@Composable
+private fun BrowserLoginAction(onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(38.dp),
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(width = 1.dp, color = AccentCyan.copy(alpha = 0.45f)),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = AccentCyan.copy(alpha = 0.08f),
+            contentColor = AccentCyan,
+        ),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Language,
+            contentDescription = null,
+            tint = AccentCyan,
+            modifier = Modifier.size(15.dp),
+        )
+        Spacer(modifier = Modifier.width(7.dp))
+        Text(
+            text = "Login via Browser",
+            style = MaterialTheme.typography.labelMedium,
+            fontSize = 12.sp,
+            color = AccentCyan,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -649,6 +729,7 @@ private fun ModemLoginDialog(
     onDismiss: () -> Unit,
     onSubmit: (String) -> Unit,
     onClear: () -> Unit,
+    onBrowserLogin: () -> Unit,
 ) {
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
@@ -735,6 +816,10 @@ private fun ModemLoginDialog(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+
+            // WebView fallback: opens the real modem web UI so the ZTE 307/LD
+            // flow can be completed exactly like in Chrome.
+            BrowserLoginAction(onClick = onBrowserLogin)
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

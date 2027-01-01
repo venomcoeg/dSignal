@@ -25,6 +25,7 @@ import java.security.MessageDigest
 import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 
 /**
@@ -50,7 +51,9 @@ class ModemSignalFetcher(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val fetchMutex = Mutex()
 
-    private val cookies = LinkedHashMap<String, String>()
+    // Concurrent because the integrated WebView JS bridge imports cookies from
+    // binder threads while the IO poller reads the same jar.
+    private val cookies = ConcurrentHashMap<String, String>()
 
     private val _state = MutableStateFlow(initialState())
     val state: StateFlow<ModemState> = _state
@@ -198,6 +201,210 @@ class ModemSignalFetcher(context: Context) {
 
     fun consumeLoginEvent() {
         _state.update { it.copy(loginEvent = null) }
+    }
+
+    // ------------------------------------------------- WebView fallback bridge
+
+    /**
+     * Copies session cookies captured by the integrated WebView
+     * (`CookieManager.getCookie(...)` for the http/https origins) into this
+     * fetcher's jar, so the native polling requests reuse the exact browser
+     * session that passed the ZTE 307/LD redirect flow.
+     */
+    fun importWebViewCookies(vararg cookieHeaders: String?) {
+        cookieHeaders.forEach { mergeCookieHeader(it) }
+    }
+
+    /**
+     * Parses a capture produced inside the WebView:
+     *  1. the same-origin `goform_get_cmd_process` fetch JSON ([signalJson]),
+     *  2. any JSON object embedded in the visible page text,
+     *  3. label/number regexes over `document.body.innerText` ([pageText]).
+     *
+     * The winning map is applied through the same [applyZteMap] pipeline as a
+     * native poll, and a successful browser-assisted read marks the session as
+     * logged in (which turns the Login button into "Sukses").
+     *
+     * Safe to call from the JS bridge binder thread: state writes go through
+     * [MutableStateFlow.update] and the cookie jar is concurrent.
+     */
+    fun ingestWebViewRead(
+        ipInput: String?,
+        cookieHeader: String?,
+        signalJson: String?,
+        pageText: String?,
+    ): ModemWebIngestResult {
+        val ip = normalizeIp(ipInput)
+        mergeCookieHeader(cookieHeader)
+
+        // 1) Direct goform JSON returned by the in-WebView fetch().
+        var map = signalJson?.let { parseZteCommands(it) }
+            ?.takeIf { parsed -> parsed.isNotEmpty() }
+
+        // 2) JSON object embedded in the visible page text.
+        if (map == null) {
+            val text = pageText.orEmpty()
+            val start = text.indexOf('{')
+            val end = text.lastIndexOf('}')
+            if (start in 0..end && end > start) {
+                map = runCatching {
+                    parseZteCommands(text.substring(start, end + 1))
+                }.getOrNull()?.takeIf { it.isNotEmpty() }
+            }
+        }
+
+        val dataMap = map
+        val meaningful = dataMap?.filter { (key, value) ->
+            key in ZTE_KEYS && value.isNotBlank() && value != "null"
+        }.orEmpty()
+
+        if (!dataMap.isNullOrEmpty() && meaningful.isNotEmpty()) {
+            applyZteMap(
+                ip = ip,
+                m = dataMap,
+                debugInfo = "WebView browser: JSON OK (${meaningful.size} field, sesi cookie tersinkron)",
+            )
+            markWebSessionLoggedIn(ip, meaningful.size, source = "JSON")
+            return ModemWebIngestResult(
+                success = true,
+                loggedIn = true,
+                fieldCount = meaningful.size,
+                message = "Sinyal BTS terbaca dari browser (${meaningful.size} field).",
+            )
+        }
+
+        // 3) Visible-text fallback for firmwares that render labels, not raw JSON.
+        val textMetrics = extractVisibleTextMetrics(pageText)
+        if (textMetrics.isNotEmpty()) {
+            applyZteMap(
+                ip = ip,
+                m = textMetrics,
+                debugInfo = "WebView browser: teks halaman OK (${textMetrics.size} metrik)",
+            )
+            markWebSessionLoggedIn(ip, textMetrics.size, source = "teks")
+            return ModemWebIngestResult(
+                success = true,
+                loggedIn = true,
+                fieldCount = textMetrics.size,
+                message = "Metrik sinyal terbaca dari teks halaman (${textMetrics.size}).",
+            )
+        }
+
+        // 4) Still on the login / error page: keep the sheet open for another try.
+        _state.update {
+            it.copy(
+                activeIp = ip,
+                lastHttpInfo = "WebView: data belum terbaca — login di halaman modem, lalu tekan Ambil Sinyal & Tutup.",
+            )
+        }
+        return ModemWebIngestResult(
+            success = false,
+            loggedIn = _state.value.status == ModemConnStatus.LOGGED_IN,
+            fieldCount = 0,
+            message = "Data belum terbaca. Login dulu di halaman modem, lalu tekan tombol ini.",
+        )
+    }
+
+    private fun mergeCookieHeader(header: String?) {
+        if (header.isNullOrBlank()) return
+        header.split(';').forEach { pair ->
+            val idx = pair.indexOf('=')
+            if (idx > 0) {
+                val key = pair.substring(0, idx).trim()
+                val value = pair.substring(idx + 1).trim()
+                if (key.isNotEmpty()) cookies[key] = value
+            }
+        }
+    }
+
+    /**
+     * Best-effort extraction from `document.body.innerText` for MC8501 firmware
+     * variants that render the radio values as labelled text. Keys match
+     * [applyZteMap] so the same state/card pipeline is reused.
+     */
+    private fun extractVisibleTextMetrics(text: String?): Map<String, String> {
+        if (text.isNullOrBlank()) return emptyMap()
+        val out = LinkedHashMap<String, String>()
+
+        fun put(key: String, value: String?) {
+            val v = value?.trim()?.takeIf {
+                it.isNotBlank() && it != "-" && !it.equals("null", ignoreCase = true)
+            } ?: return
+            out.putIfAbsent(key, v)
+        }
+
+        fun firstValue(pattern: Regex): String? =
+            pattern.find(text)?.groupValues?.getOrNull(1)
+
+        // Signed integer / decimal immediately following a label. The separator
+        // class excludes digits and '-' so the negative sign stays in the capture.
+        val num = """(-?\d{1,3}(?:\.\d+)?)"""
+
+        firstValue(Regex("""LTE\s*RSRP[^0-9-]{0,16}$num""", RegexOption.IGNORE_CASE))
+            ?.let { put("lte_rsrp", it) }
+        firstValue(Regex("""NR(?:\s*5G)?\s*RSRP[^0-9-]{0,16}$num""", RegexOption.IGNORE_CASE))
+            ?.let { put("nr_rsrp", it) }
+        firstValue(Regex("""(?<![A-Za-z])RSRP[^0-9-]{0,16}$num""", RegexOption.IGNORE_CASE))
+            ?.let { put("rsrp", it) }
+        firstValue(Regex("""(?<![A-Za-z])RSSI[^0-9-]{0,16}$num""", RegexOption.IGNORE_CASE))
+            ?.let { put("rssi", it) }
+        firstValue(Regex("""(?<![A-Za-z])RSRQ[^0-9-]{0,16}$num""", RegexOption.IGNORE_CASE))
+            ?.let { put("rsrq", it) }
+        firstValue(Regex("""(?<![A-Za-z])SINR[^0-9-]{0,16}$num""", RegexOption.IGNORE_CASE))
+            ?.let { put("sinr", it) }
+        firstValue(Regex("""Cell\s*ID[^0-9]{0,16}(\d{4,})""", RegexOption.IGNORE_CASE))
+            ?.let {
+                put("cell_id", it)
+                put("lte_cell_id", it)
+            }
+        firstValue(Regex("""(?<![A-Za-z])PCI[^0-9]{0,12}(\d{1,3})""", RegexOption.IGNORE_CASE))
+            ?.let {
+                put("pci", it)
+                put("lte_pci", it)
+            }
+        firstValue(Regex("""eNB(?:\s*ID)?[^0-9]{0,12}(\d{1,})""", RegexOption.IGNORE_CASE))
+            ?.let { put("enodeb_id", it) }
+        firstValue(Regex("""EARFCN[^0-9]{0,12}(\d{1,6})""", RegexOption.IGNORE_CASE))
+            ?.let { put("earfcn", it) }
+        // TAC is rendered as a decimal integer on ZTE pages; keep the separator
+        // limited to punctuation so hex letters inside words are not captured.
+        firstValue(Regex("""(?<![A-Za-z])TAC[\s:=#\-]{0,8}(\d{1,10})""", RegexOption.IGNORE_CASE))
+            ?.let { put("tac", it) }
+        firstValue(Regex("""Band\s*(\d{1,3})""", RegexOption.IGNORE_CASE))
+            ?.let { put("lte_band", it) }
+        firstValue(
+            Regex("""(NR5G|5G(?:\s*NR)?|LTE-A|LTE|WCDMA|HSPA\+?|GSM)""", RegexOption.IGNORE_CASE),
+        )?.let { put("network_type", it.uppercase().replace(" ", "")) }
+        firstValue(
+            Regex(
+                """(?:Network\s*Provider|Operator|Provider)[^A-Za-z0-9]{0,12}([A-Za-z0-9 ._\-]{2,30})""",
+                RegexOption.IGNORE_CASE,
+            ),
+        )?.let { put("network_provider", it.trim()) }
+
+        return out
+    }
+
+    /** Marks the browser-assisted session as logged in and raises a success event. */
+    private fun markWebSessionLoggedIn(ip: String, fieldCount: Int, source: String) {
+        _state.update {
+            it.copy(
+                brand = ModemBrand.ZTE,
+                activeIp = ip,
+                status = ModemConnStatus.LOGGED_IN,
+                isLoggingIn = false,
+                loginFailed = false,
+                message = null,
+                lastHttpInfo = "WebView fallback: sesi browser aktif via $source " +
+                    "($fieldCount field, ${cookies.size} cookie tersinkron)",
+                loginEvent = ModemLoginEvent(
+                    id = System.currentTimeMillis(),
+                    success = true,
+                    message = "Login via browser berhasil, data BTS terbaca",
+                ),
+                updatedAt = System.currentTimeMillis(),
+            )
+        }
     }
 
     // ------------------------------------------------------------------ detection
@@ -730,17 +937,7 @@ class ModemSignalFetcher(context: Context) {
         if (raw.isBlank()) {
             return _state.value.savedIp ?: _state.value.gatewayIp ?: DEFAULT_GATEWAY
         }
-        var v = raw
-            .removePrefix("http://")
-            .removePrefix("https://")
-            .removePrefix("HTTP://")
-            .removePrefix("HTTPS://")
-        val slash = v.indexOf('/')
-        if (slash >= 0) v = v.substring(0, slash)
-        // Strip a possible port for the host part used in paths.
-        val colon = v.indexOf(':')
-        if (colon >= 0) v = v.substring(0, colon)
-        return v.ifBlank { DEFAULT_GATEWAY }
+        return normalizeHost(raw) ?: DEFAULT_GATEWAY
     }
 
     private fun hasSavedPassword(): Boolean =
@@ -808,6 +1005,27 @@ class ModemSignalFetcher(context: Context) {
         private const val KEY_IP = "modem_gateway_ip"
         private const val KEY_PASSWORD = "modem_admin_password"
         private const val DEFAULT_GATEWAY = "192.168.0.1"
+
+        /**
+         * Strips scheme / path / port from a user-entered gateway string and returns
+         * the bare host (e.g. `http://192.168.0.1:8080/index.html` -> `192.168.0.1`).
+         * Returns null when the input is blank. Shared by the WebView sheet.
+         */
+        fun normalizeHost(input: String?): String? {
+            val raw = input?.trim().orEmpty()
+            if (raw.isBlank()) return null
+            var v = raw
+                .removePrefix("http://")
+                .removePrefix("https://")
+                .removePrefix("HTTP://")
+                .removePrefix("HTTPS://")
+            val slash = v.indexOf('/')
+            if (slash >= 0) v = v.substring(0, slash)
+            // Strip a possible port for the host part used in paths.
+            val colon = v.indexOf(':')
+            if (colon >= 0) v = v.substring(0, colon)
+            return v.trim().ifBlank { null }
+        }
         private const val CONNECT_TIMEOUT_MS = 1500
         private const val READ_TIMEOUT_MS = 2500
         private const val AUTO_REFRESH_MS = 6000L
@@ -821,3 +1039,14 @@ class ModemSignalFetcher(context: Context) {
         private val ZTE_CMD = ZTE_KEYS.joinToString(",")
     }
 }
+
+/**
+ * Outcome of an integrated-WebView capture. The sheet renders [message] in its
+ * status line and closes itself after a successful capture.
+ */
+data class ModemWebIngestResult(
+    val success: Boolean,
+    val loggedIn: Boolean,
+    val fieldCount: Int,
+    val message: String,
+)
