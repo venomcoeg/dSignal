@@ -5,7 +5,6 @@
 Native Android signal & network dashboard — **Kotlin + Jetpack Compose (Material 3)** with a
 dark cyber-tech theme. Package: `com.venomcoeg.dsignal`. Min SDK 26, target/compile SDK 35.
 
-![dSignal Dashboard](docs/screenshot-dashboard.png)
 ![dSignal Modem Tab — 5G NR & BTS](docs/screenshots/modem-5g.png)
 
 ## Features
