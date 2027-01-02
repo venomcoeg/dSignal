@@ -9,10 +9,12 @@ dark cyber-tech theme. Package: `com.venomcoeg.dsignal`. Min SDK 26, target/comp
   <tr>
     <td><b>Tab Modem (5G NR / ZTE MC8501)</b></td>
     <td><b>Tab Seluler</b></td>
+    <td><b>Speedtest v1.0.6</b></td>
   </tr>
   <tr>
     <td><img src="docs/screenshots/modem-5g-v105.png" width="300" alt="dSignal Modem Tab"></td>
     <td><img src="docs/screenshots/seluler-live.png" width="300" alt="dSignal Seluler Tab"></td>
+    <td><img src="docs/screenshots/speedtest-v106.png" width="300" alt="dSignal Speedtest Gauge"></td>
   </tr>
 </table>
 
@@ -33,8 +35,14 @@ dark cyber-tech theme. Package: `com.venomcoeg.dsignal`. Min SDK 26, target/comp
   download speed into a monochrome bitmap used as the notification `smallIcon`, and keeps
   `DL | UL` plus session totals in the persistent notification. Toggle it from the header switch.
 - **Live traffic & Cloud speed test** — live DL/UL (Mbps and KB/s), session totals (D / U / T)
-  and duration, plus a **Quick Speed Test** (5 MB download / 2 MB upload) against the public
-  Cloudflare speed endpoint with progress reporting and DL/UL results.
+  and duration, plus a **Quick Speed Test** against the public Cloudflare speed endpoint with
+  progress reporting and DL/UL results.
+- **Speedtest** — curved **Speedometer Gauge** in a Speedtest.net-inspired dark neon cyber-tech
+  style with smooth needle animation. Powered by a multi-connection engine (4 parallel
+  connections), **1.5 s warm-up**, **6.5 s active measurement**, **64 KB buffers**, and
+  **150 ms EMA smoothing** for accurate, lag-free results. Includes a **Stop / Batal** button
+  to cancel a running test immediately, and keeps the final Download / Upload results visible
+  below the gauge.
 - **Dual SIM** — selectable SIM/subscription chips with active-data indicator and
   *Seluler Standby (data lewat WiFi)* status when WiFi carries the data connection.
 - **Modern in-app Info Telepon** — the *Mode Jaringan* action opens a Dark Cyber-Tech
@@ -67,6 +75,17 @@ dark cyber-tech theme. Package: `com.venomcoeg.dsignal`. Min SDK 26, target/comp
   cropping.
 
 ## Changelog
+
+### v1.0.6 (versionCode 7)
+- Added **SpeedometerGauge** UI (240° dark neon arc gauge with animated needle for Ping,
+  Download, Upload and Selesai phases) and a **multi-connection Speedtest engine**
+  (4 parallel connections, 1.5 s warm-up, 6.5 s active measurement, 64 KB buffers, 150 ms EMA
+  smoothing) with immediate **Stop / Batal** cancellation.
+- Modem IP input is easier to use: auto-select all on focus, a one-tap clear **✕** button,
+  and a dim `"Contoh: 192.168.0.1"` placeholder when empty.
+- Fixed long IP badge clipping in the top header so it stays readable and never overlaps the
+  **Speed Bar** label.
+- Bumped `versionCode` to **7** and `versionName` to **1.0.6**.
 
 ### v1.0.5 (versionCode 6)
 - Neon accent colouring on the **Ping** title (cyan) and the Modem hero metric values:
