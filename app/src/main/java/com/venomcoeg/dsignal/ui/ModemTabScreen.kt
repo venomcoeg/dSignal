@@ -112,6 +112,7 @@ fun ModemTab(
     traffic: TrafficState,
     speedTest: SpeedTestState,
     onSpeedTest: () -> Unit,
+    onStopSpeedTest: () -> Unit,
     onDetect: (String) -> Unit,
     onLogin: (String, String) -> Unit,
     onClearPassword: () -> Unit,
@@ -185,6 +186,7 @@ fun ModemTab(
                 traffic = traffic,
                 speedTest = speedTest,
                 onSpeedTest = onSpeedTest,
+                onStopSpeedTest = onStopSpeedTest,
             )
         }
 

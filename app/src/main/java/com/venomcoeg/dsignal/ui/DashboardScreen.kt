@@ -95,6 +95,7 @@ fun DashboardScreen(
     onSelectSim: (Int) -> Unit,
     onRefresh: () -> Unit,
     onSpeedTest: () -> Unit,
+    onStopSpeedTest: () -> Unit,
     onDetectModem: (String) -> Unit,
     onLoginModem: (String, String) -> Unit,
     onClearModemPassword: () -> Unit,
@@ -137,6 +138,7 @@ fun DashboardScreen(
                 traffic = traffic,
                 speedTest = speedTest,
                 onSpeedTest = onSpeedTest,
+                onStopSpeedTest = onStopSpeedTest,
                 onDetect = onDetectModem,
                 onLogin = onLoginModem,
                 onClearPassword = onClearModemPassword,
@@ -150,6 +152,7 @@ fun DashboardScreen(
                 traffic = traffic,
                 speedTest = speedTest,
                 onSpeedTest = onSpeedTest,
+                onStopSpeedTest = onStopSpeedTest,
                 onSelectSim = onSelectSim,
                 onRefresh = onRefresh,
                 onOpenPhoneInfo = onOpenPhoneInfo,
@@ -242,6 +245,7 @@ private fun CellularTab(
     traffic: TrafficState,
     speedTest: SpeedTestState,
     onSpeedTest: () -> Unit,
+    onStopSpeedTest: () -> Unit,
     onSelectSim: (Int) -> Unit,
     onRefresh: () -> Unit,
     onOpenPhoneInfo: () -> Unit,
@@ -285,6 +289,7 @@ private fun CellularTab(
             traffic = traffic,
             speedTest = speedTest,
             onSpeedTest = onSpeedTest,
+            onStopSpeedTest = onStopSpeedTest,
         )
         QuickActions(onRefresh = onRefresh, onOpenPhoneInfo = onOpenPhoneInfo)
     }

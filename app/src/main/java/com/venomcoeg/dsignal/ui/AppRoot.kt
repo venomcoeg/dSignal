@@ -138,6 +138,7 @@ fun AppRoot() {
                         onSelectSim = viewModel::selectSim,
                         onRefresh = viewModel::refresh,
                         onSpeedTest = viewModel::runSpeedTest,
+                        onStopSpeedTest = viewModel::stopSpeedTest,
                         onDetectModem = viewModel::detectModem,
                         onLoginModem = viewModel::loginModem,
                         onClearModemPassword = viewModel::clearModemPassword,

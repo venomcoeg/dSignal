@@ -126,10 +126,17 @@ data class TrafficState(
     val totalBytes: Long get() = totalDownload + totalUpload
 }
 
-/** Result / progress of the quick speed test. */
+/** Active phase of the quick speed test. */
+enum class SpeedTestPhase { IDLE, PING, DOWNLOAD, UPLOAD, DONE }
+
+/** Result / live progress of the quick speed test. */
 data class SpeedTestState(
     val running: Boolean = false,
+    val phase: SpeedTestPhase = SpeedTestPhase.IDLE,
     val progress: Float = 0f,
+    /** Live EMA-smoothed throughput for the active phase (Mbps). */
+    val currentMbps: Double = 0.0,
+    val pingMs: Double? = null,
     val downloadMbps: Double? = null,
     val uploadMbps: Double? = null,
     val error: String? = null,

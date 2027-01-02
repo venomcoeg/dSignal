@@ -13,6 +13,7 @@ import com.venomcoeg.dsignal.data.SpeedTestRunner
 import com.venomcoeg.dsignal.model.ModemState
 import com.venomcoeg.dsignal.model.PhoneInfoData
 import com.venomcoeg.dsignal.model.SignalSnapshot
+import com.venomcoeg.dsignal.model.SpeedTestPhase
 import com.venomcoeg.dsignal.model.SpeedTestState
 import com.venomcoeg.dsignal.model.TrafficState
 import com.venomcoeg.dsignal.monitor.PhoneInfoRepository
@@ -22,6 +23,7 @@ import com.venomcoeg.dsignal.service.SpeedMeterState
 import com.venomcoeg.dsignal.service.SpeedMonitorService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -57,6 +59,7 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _speedTest = MutableStateFlow(SpeedTestState())
     val speedTest: StateFlow<SpeedTestState> = _speedTest.asStateFlow()
+    private var speedTestJob: Job? = null
 
     private val _selectedSubId = MutableStateFlow(-1)
 
@@ -166,27 +169,56 @@ class DashboardViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun runSpeedTest() {
         if (_speedTest.value.running) return
-        viewModelScope.launch {
-            _speedTest.value = SpeedTestState(running = true, progress = 0f)
+        speedTestJob?.cancel()
+        speedTestJob = viewModelScope.launch {
+            _speedTest.value = SpeedTestState(
+                running = true,
+                phase = SpeedTestPhase.PING,
+                progress = 0f,
+            )
             try {
-                val result = withContext(Dispatchers.IO) {
-                    SpeedTestRunner.run { progress ->
-                        _speedTest.update { it.copy(progress = progress) }
+                val result = SpeedTestRunner.run { progress ->
+                    _speedTest.update { current ->
+                        if (!current.running) {
+                            current
+                        } else {
+                            current.copy(
+                                phase = progress.phase,
+                                progress = progress.progress.coerceIn(0f, 1f),
+                                currentMbps = progress.currentMbps,
+                                pingMs = progress.pingMs ?: current.pingMs,
+                                downloadMbps = progress.downloadMbps ?: current.downloadMbps,
+                                uploadMbps = progress.uploadMbps ?: current.uploadMbps,
+                            )
+                        }
                     }
                 }
                 _speedTest.value = SpeedTestState(
                     running = false,
+                    phase = SpeedTestPhase.DONE,
                     progress = 1f,
+                    currentMbps = result.downloadMbps,
+                    pingMs = result.pingMs,
                     downloadMbps = result.downloadMbps,
                     uploadMbps = result.uploadMbps,
                 )
             } catch (cancellation: CancellationException) {
-                _speedTest.value = SpeedTestState()
                 throw cancellation
             } catch (error: Exception) {
-                _speedTest.value = SpeedTestState(error = error.message ?: "Speed test gagal")
+                _speedTest.value = SpeedTestState(
+                    running = false,
+                    phase = SpeedTestPhase.IDLE,
+                    error = error.message ?: "Speed test gagal",
+                )
             }
         }
+    }
+
+    /** Hands-free cancel: stop the active speed test immediately and reset the gauge. */
+    fun stopSpeedTest() {
+        speedTestJob?.cancel()
+        speedTestJob = null
+        _speedTest.value = SpeedTestState()
     }
 
     /** Opens the hidden RadioInfo screen, falling back to the secret dialer code. */

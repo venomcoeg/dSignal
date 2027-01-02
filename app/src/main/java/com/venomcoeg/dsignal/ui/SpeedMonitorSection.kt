@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -36,9 +37,11 @@ import androidx.compose.ui.unit.sp
 import com.venomcoeg.dsignal.core.formatBytes
 import com.venomcoeg.dsignal.core.formatDuration
 import com.venomcoeg.dsignal.core.formatKbps
+import com.venomcoeg.dsignal.model.SpeedTestPhase
 import com.venomcoeg.dsignal.model.SpeedTestState
 import com.venomcoeg.dsignal.model.TrafficState
 import com.venomcoeg.dsignal.ui.components.GlassCard
+import com.venomcoeg.dsignal.ui.components.SpeedometerGauge
 import com.venomcoeg.dsignal.ui.theme.AccentCardDark
 import com.venomcoeg.dsignal.ui.theme.AccentCyan
 import com.venomcoeg.dsignal.ui.theme.BadRed
@@ -49,6 +52,7 @@ import com.venomcoeg.dsignal.ui.theme.TextPrimary
 import com.venomcoeg.dsignal.ui.theme.TextSecondary
 import com.venomcoeg.dsignal.ui.theme.TrackDark
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * Reusable real-time speed monitor + Quick Speed Test block.
@@ -61,6 +65,7 @@ fun SpeedMonitorSection(
     traffic: TrafficState,
     speedTest: SpeedTestState,
     onSpeedTest: () -> Unit,
+    onStopSpeedTest: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     GlassCard(modifier = modifier) {
@@ -68,6 +73,23 @@ fun SpeedMonitorSection(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            // Speedtest.net-style neon speedometer gauge on top of the speed card.
+            SpeedometerGauge(
+                speedMbps = speedTest.currentMbps,
+                phase = speedTest.phase,
+                pingMs = speedTest.pingMs,
+            )
+
+            val downloadMbps = speedTest.downloadMbps
+            val uploadMbps = speedTest.uploadMbps
+            if (downloadMbps != null || uploadMbps != null) {
+                SpeedTestResultCard(
+                    downloadMbps = downloadMbps,
+                    uploadMbps = uploadMbps,
+                    pingMs = speedTest.pingMs,
+                )
+            }
+
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SpeedColumn(
                     title = "Download",
@@ -104,50 +126,47 @@ fun SpeedMonitorSection(
 
             HorizontalDivider(color = BorderDark)
 
+            val running = speedTest.running
+            val progressColor = when (speedTest.phase) {
+                SpeedTestPhase.DOWNLOAD -> SignalGreen
+                SpeedTestPhase.UPLOAD -> Color(0xFF7C4DFF)
+                else -> AccentCyan
+            }
             Button(
-                onClick = onSpeedTest,
-                enabled = !speedTest.running && traffic.supported,
+                onClick = { if (running) onStopSpeedTest() else onSpeedTest() },
+                enabled = if (running) true else traffic.supported,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = AccentCyan,
-                    contentColor = OnAccentDark,
+                    containerColor = if (running) BadRed.copy(alpha = 0.2f) else AccentCyan,
+                    contentColor = if (running) BadRed else OnAccentDark,
                     disabledContainerColor = TrackDark,
                     disabledContentColor = TextSecondary,
                 ),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Speed,
+                    imageVector = if (running) Icons.Rounded.Close else Icons.Rounded.Speed,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = if (speedTest.running) "Menguji koneksi..." else "Quick Speed Test",
+                    text = if (running) "Stop / Batal" else "Quick Speed Test",
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
                     softWrap = false,
                 )
             }
 
-            if (speedTest.running) {
+            if (running) {
                 LinearProgressIndicator(
                     progress = { speedTest.progress },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(7.dp)
                         .clip(RoundedCornerShape(4.dp)),
-                    color = AccentCyan,
+                    color = progressColor,
                     trackColor = TrackDark,
-                )
-            }
-
-            val downloadMbps = speedTest.downloadMbps
-            val uploadMbps = speedTest.uploadMbps
-            if (downloadMbps != null || uploadMbps != null) {
-                SpeedTestResultCard(
-                    downloadMbps = downloadMbps,
-                    uploadMbps = uploadMbps,
                 )
             }
 
@@ -179,7 +198,13 @@ fun SpeedMonitorSection(
 private fun SpeedTestResultCard(
     downloadMbps: Double?,
     uploadMbps: Double?,
+    pingMs: Double? = null,
 ) {
+    val title = if (pingMs != null) {
+        String.format(Locale.US, "Hasil Speed Test · Ping %d ms", pingMs.roundToInt())
+    } else {
+        "Hasil Speed Test"
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -190,7 +215,7 @@ private fun SpeedTestResultCard(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            text = "Hasil Speed Test",
+            text = title,
             color = AccentCyan,
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
