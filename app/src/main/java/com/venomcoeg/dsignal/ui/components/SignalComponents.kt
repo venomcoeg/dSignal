@@ -32,6 +32,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.venomcoeg.dsignal.model.MetricKind
@@ -88,20 +90,25 @@ fun Pill(
     modifier: Modifier = Modifier,
     foreground: Color = AccentCyan,
     background: Color = AccentCyan.copy(alpha = 0.12f),
+    fontSize: TextUnit = TextUnit.Unspecified,
+    horizontalPadding: Dp = 10.dp,
+    overflow: TextOverflow = TextOverflow.Clip,
 ) {
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(999.dp))
             .background(background)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .padding(horizontal = horizontalPadding, vertical = 4.dp),
     ) {
         Text(
             text = text,
             color = foreground,
             style = MaterialTheme.typography.labelSmall,
+            fontSize = fontSize,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             softWrap = false,
+            overflow = overflow,
         )
     }
 }

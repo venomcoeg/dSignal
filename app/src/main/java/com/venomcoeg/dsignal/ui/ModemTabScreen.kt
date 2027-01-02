@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Language
@@ -54,8 +55,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -241,7 +244,17 @@ private fun ModemControlCard(
     onLoginClick: () -> Unit,
     onBrowserLogin: () -> Unit,
 ) {
-    var isFocused by remember { mutableStateOf(false) }
+    // TextFieldValue lets us select the whole IP on focus so typing replaces it.
+    var fieldValue by remember { mutableStateOf(TextFieldValue(ip)) }
+    var wasFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(ip) {
+        if (ip != fieldValue.text) {
+            fieldValue = fieldValue.copy(
+                text = ip,
+                selection = TextRange(ip.length),
+            )
+        }
+    }
     val loggedIn = modem.status == ModemConnStatus.LOGGED_IN
     val loginFailed = modem.loginFailed && !loggedIn
     val loginBorder = when {
@@ -285,20 +298,49 @@ private fun ModemControlCard(
                 overflow = TextOverflow.Ellipsis,
             )
             OutlinedTextField(
-                value = ip,
-                onValueChange = onIpChange,
+                value = fieldValue,
+                onValueChange = {
+                    fieldValue = it
+                    onIpChange(it.text)
+                },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .onFocusChanged { isFocused = it.isFocused },
+                    .onFocusChanged { state ->
+                        if (state.isFocused && !wasFocused) {
+                            fieldValue = fieldValue.copy(
+                                selection = TextRange(0, fieldValue.text.length),
+                            )
+                        }
+                        wasFocused = state.isFocused
+                    },
                 singleLine = true,
-                // Example IP disappears the moment the field is tapped.
-                placeholder = if (!isFocused && ip.isEmpty()) {
+                // Dim example stays visible while empty so the format is clear.
+                placeholder = if (fieldValue.text.isEmpty()) {
                     {
                         Text(
-                            text = "192.168.0.1",
+                            text = "Contoh: 192.168.0.1",
                             maxLines = 1,
                             softWrap = false,
                         )
+                    }
+                } else {
+                    null
+                },
+                trailingIcon = if (fieldValue.text.isNotEmpty()) {
+                    {
+                        IconButton(
+                            onClick = {
+                                fieldValue = TextFieldValue("")
+                                onIpChange("")
+                            },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Hapus IP",
+                                tint = TextSecondary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
                 } else {
                     null
@@ -325,8 +367,8 @@ private fun ModemControlCard(
                     // Neon cyan: decisive on focus, soft alpha glow when idle.
                     focusedBorderColor = AccentCyan,
                     unfocusedBorderColor = AccentCyan.copy(alpha = 0.35f),
-                    focusedPlaceholderColor = TextSecondary,
-                    unfocusedPlaceholderColor = TextSecondary.copy(alpha = 0.7f),
+                    focusedPlaceholderColor = TextSecondary.copy(alpha = 0.6f),
+                    unfocusedPlaceholderColor = TextSecondary.copy(alpha = 0.5f),
                     cursorColor = AccentCyan,
                     focusedContainerColor = AccentCyan.copy(alpha = 0.08f),
                     unfocusedContainerColor = AccentCyan.copy(alpha = 0.035f),

@@ -377,7 +377,7 @@ private fun HeaderSection(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f, fill = false),
             horizontalAlignment = Alignment.Start,
         ) {
             if (selectedTab == 0) {
@@ -405,8 +405,12 @@ private fun HeaderSection(
                     if (!ip.isNullOrBlank()) {
                         Pill(
                             text = ip,
+                            modifier = Modifier.weight(1f, fill = false),
                             foreground = TextSecondary,
                             background = TrackDark,
+                            fontSize = 11.sp,
+                            horizontalPadding = 8.dp,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -447,6 +451,7 @@ private fun HeaderSection(
             }
         }
         Row(
+            modifier = Modifier.padding(start = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -454,7 +459,9 @@ private fun HeaderSection(
                 text = "Speed Bar",
                 color = Color(0xFFB0BEC5),
                 fontSize = 13.sp,
-                fontWeight = FontWeight.Medium
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false
             )
             Switch(
                 checked = meterRunning,
